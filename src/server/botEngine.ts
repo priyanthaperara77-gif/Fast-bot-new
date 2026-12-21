@@ -2,7 +2,26 @@ import https from "https";
 import { pipeline } from "stream/promises";
 import { Readable } from "stream";
 import {
+  containsBadWord,
+  unwrapWaMessage,
+  extractTextFromWaMessage,
+  inspectWaMedia,
+  isFakePhoneNumber,
+  checkSpamBurst,
+} from "./privacySecurityService";
+import {
+  loadCallSystemConfig,
+  resolveCallAction,
+  resolveCallAssetLocalPath,
+} from "./callSystemService";
+import {
+  createBotVoipManager,
+  acceptAndStreamMediaIntoCall,
+  appendVoipDebugLog,
+} from "./voipCallHelper";
+import {
   sendButtons,
+  sendFastImageCaption,
   sendCarousel,
   sendPoll,
   sendQuiz,
@@ -106,6 +125,7 @@ let channelPostObserver: ((newsletterJid: string, serverId: string) => void) | n
 export function registerChannelPostObserver(fn: (newsletterJid: string, serverId: string) => void) {
   channelPostObserver = fn;
 }
+let cachedBaileysVersion: { version: [number, number, number]; ts: number } | null = null;
 
 class BotEngine {
   sock: any;
@@ -137,6 +157,8 @@ class BotEngine {
   isStarting: boolean;
   isFreshPairing: boolean;
   isPairingCodeInFlight: boolean;
+  pairingCodeGeneratedAt: number;
+  pairingCodePromise: Promise<string | null> | null;
   handshakeReady: boolean;
   pairingDelayTimer: any;
   lastQrGeneratedAt: number;
@@ -169,17 +191,34 @@ class BotEngine {
   pendingFilmChoices: Map<string, { movieTitle: string; query: string; opt1Cmd: string; opt2Cmd: string; onlyDub: boolean; ts: number }>;
   pendingMediaChoices: Map<string, { baseCmd: string; query: string; title?: string; opt1Cmd: string; opt2Cmd: string; ts: number }>;
   classicMenuUsers: Set<string>;
+  buttonMenuUsers: Set<string>;
+  uiMenuUsers: Set<string>;
   classicMenuContext: Map<string, number>;
   lastClientDevice: Map<string, "android" | "ios" | "web" | "desktop" | "unknown">;
+  sentMessageCache: Map<string, any>;
+  messageRecordCache: Map<string, { key: any; message: any; pushName: string; sender: string; isGroup: boolean; ts: number }>;
+  spamTracker: Map<string, number[]>;
+  spamWarnCooldown: Map<string, number>;
+  callStrikeTracker: Map<string, number>;
+  callTimestampsMap: Map<string, number[]>;
+  knownContacts: Set<string>;
+  antiBadWordWarnings: Map<string, number>;
+  botDeletedMessageIds: Set<string>;
+  groupMetadataCache: Map<string, { data: any; ts: number }>;
+  private baileysLogCooldown: Map<string, number>;
+  callManager: any;
 
-  constructor(userId="default"){this.sock=null;this.logs=[];this.maxLogs=500;this.startTime=null;this.reconnectAttempts=0;this.maxReconnectAttempts=20;this.isExplicitlyStopped=true;this.reconnectTimer=null;this.pairingDelayTimer=null;this.lastQrGeneratedAt=0;this.handshakeReady=false;this.activePairingPhone=null;this.customPairingCodeRequested=null;this.groupWarnings=new Map;this.activeQuizSessions=new Map;this.processedCalls=new Set;this.processedMessageIds=new Set;this.commandCooldowns=new Map;this.rawQrString=null;this.requestedFromJid=null;this.isQrReady=false;this.voiceCooldownMap=new Map;this.chatMemory=new Map;this.welcomedBusinessCustomers=new Set;this.businessChatState=new Map;this.businessThumbCache=new Map;this.pendingFilmChoices=new Map;this.pendingMediaChoices=new Map;this.classicMenuUsers=new Set;this.classicMenuContext=new Map;this.lastClientDevice=new Map;void cleanupStaleMovieTempFiles().catch(()=>{});this.start247Watchdog();this.chatAiCooldownMap=new Map;this.smartReplyCooldownMap=new Map;this.lastWelcomeSentTime=0;this.isStarting=false;this.isFreshPairing=false;this.isPairingCodeInFlight=false;
+  constructor(userId="default"){this.sock=null;this.callManager=null;this.logs=[];this.maxLogs=500;this.startTime=null;this.reconnectAttempts=0;this.maxReconnectAttempts=20;this.isExplicitlyStopped=true;this.reconnectTimer=null;this.pairingDelayTimer=null;this.lastQrGeneratedAt=0;this.handshakeReady=false;this.activePairingPhone=null;this.customPairingCodeRequested=null;this.groupWarnings=new Map;this.activeQuizSessions=new Map;this.processedCalls=new Set;this.processedMessageIds=new Set;this.commandCooldowns=new Map;this.rawQrString=null;this.requestedFromJid=null;this.isQrReady=false;this.voiceCooldownMap=new Map;this.chatMemory=new Map;this.welcomedBusinessCustomers=new Set;this.businessChatState=new Map;this.businessThumbCache=new Map;this.pendingFilmChoices=new Map;this.pendingMediaChoices=new Map;this.classicMenuUsers=new Set;this.buttonMenuUsers=new Set;this.uiMenuUsers=new Set;this.classicMenuContext=new Map;this.lastClientDevice=new Map;this.sentMessageCache=new Map;this.messageRecordCache=new Map;this.spamTracker=new Map;this.spamWarnCooldown=new Map;this.callStrikeTracker=new Map;this.callTimestampsMap=new Map;this.knownContacts=new Set;this.antiBadWordWarnings=new Map;this.botDeletedMessageIds=new Set;this.groupMetadataCache=new Map;this.baileysLogCooldown=new Map;void cleanupStaleMovieTempFiles().catch(()=>{});this.start247Watchdog();this.chatAiCooldownMap=new Map;this.smartReplyCooldownMap=new Map;this.lastWelcomeSentTime=0;this.isStarting=false;this.isFreshPairing=false;this.isPairingCodeInFlight=false;this.pairingCodeGeneratedAt=0;this.pairingCodePromise=null;
     this.cachedLogoBuffer = null;
     this.lastCachedLogoUrl = '';
     const initialCandidates = [
+      path.resolve(process.cwd(), 'public', 'assets', 'aistudio', 'IMG-20261210-WA0010_7cad443d.jpg'),
+      path.resolve(process.cwd(), 'data', 'bot_header_banner.png'),
+      path.resolve(process.cwd(), 'public', 'assets', 'bot_header_banner.png'),
+      path.resolve(process.cwd(), 'data', 'bot_logo.png'),
       path.resolve(process.cwd(), 'data', 'bot_logo_opt.jpg'),
       '/data/bot_logo_opt.jpg',
       '/app/applet/data/bot_logo_opt.jpg',
-      path.resolve(process.cwd(), 'data', 'bot_logo.png'),
     ];
     for (const p of initialCandidates) {
       try {
@@ -220,6 +259,21 @@ class BotEngine {
         plan: "mini",
         antiLink: false,
         antiSpam: false,
+        antiViewOnceEnabled: true,
+        autoCaptureViewOnce: false,
+        antiDeleteEnabled: true,
+        antiDeleteTarget: "owner" as "owner" | "chat",
+        antiEditEnabled: true,
+        autoStatusReact: false,
+        antiBadWord: false,
+        antiFake: false,
+        antiFakeAllowedCodes: "94",
+        autoBlockRepeatCallers: false,
+        autoTyping: false,
+        autoRecording: false,
+        alwaysOnline: false,
+        ghostMode: false,
+        autoReadMessages: false,
         welcomeMessage: false,
         welcomeTemplate: "Welcome @user to @group! Enjoy your stay.",
         callDetectorEnabled: true,
@@ -227,6 +281,8 @@ class BotEngine {
         channelAutoReact: false,
         channelReactEmojis: "❤️,🔥,⚡,👍,🌟,🎉,🚀,😍,👏,💯,🤩",
         smartAutoReply: false,
+        menuStyle: "ui" as "ui" | "button" | "text",
+        downloadTextEnabled: true,
         businessBotToken: "",
         customGreetingSinhala: "හායි @user! 👋 මම @bot WhatsApp Bot. ඔබට උදව් කිරීමට මම සූදානම්! විධාන බැලීමට @prefixmenu ලෙස එවන්න. 😊",
         customGreetingEnglish: "Hello @user! 👋 I am @bot WhatsApp Bot. Type @prefixmenu to view all commands.",
@@ -267,6 +323,20 @@ class BotEngine {
       this.state.config.smartAutoReply = false;
       this.state.config.autoReadStatus = false;
       this.state.config.welcomeMessage = false;
+      this.state.config.antiViewOnceEnabled = false;
+      this.state.config.autoCaptureViewOnce = false;
+      this.state.config.antiDeleteEnabled = false;
+      this.state.config.antiEditEnabled = false;
+      this.state.config.autoStatusReact = false;
+      this.state.config.antiBadWord = false;
+      this.state.config.antiSpam = false;
+      this.state.config.antiFake = false;
+      this.state.config.autoBlockRepeatCallers = false;
+      this.state.config.autoTyping = false;
+      this.state.config.autoRecording = false;
+      this.state.config.alwaysOnline = false;
+      this.state.config.ghostMode = false;
+      this.state.config.autoReadMessages = false;
     }
     this.sessionDir = path.resolve(process.cwd(), "data", "sessions", safeId, "whatsapp_session");
     this.configFile = path.resolve(process.cwd(), "data", "sessions", safeId, "bot_config.json");
@@ -286,7 +356,9 @@ class BotEngine {
       const credsPath = path.join(this.sessionDir, "creds.json");
       if (!fs.existsSync(credsPath)) return false;
       const raw = fs.readFileSync(credsPath, "utf-8");
-      return Boolean(raw && raw.trim().length > 20);
+      if (!raw || raw.trim().length === 0) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed && parsed.registered === true);
     } catch {
       return false;
     }
@@ -300,7 +372,7 @@ class BotEngine {
       if (!raw || raw.trim().length === 0) return false;
       const parsed = JSON.parse(raw);
       // ONLY true if credentials represent a completed, registered WhatsApp account
-      return Boolean(parsed && (parsed.registered === true || parsed.me?.id || parsed.account || (parsed.signalIdentities && parsed.signalIdentities.length > 0)));
+      return Boolean(parsed && parsed.registered === true);
     } catch {
       return false;
     }
@@ -315,13 +387,18 @@ class BotEngine {
         if (authPlan) {
           restoredPlan = authPlan;
         }
-        this.state.config = { ...this.state.config, ...parsed, plan: restoredPlan };
+        this.state.config = {
+          ...this.state.config,
+          ...parsed,
+          plan: restoredPlan,
+          menuStyle: parsed.menuStyle === "button" || parsed.menuStyle === "text" || parsed.menuStyle === "ui" ? parsed.menuStyle : "ui",
+          downloadTextEnabled: parsed.downloadTextEnabled !== false,
+        };
         this.setPlan(restoredPlan, false);
         if (restoredPlan === "mini") {
           this.state.config.antiLink = false;
-          this.state.config.antiSpam = false;
         }
-        this.addLog("INFO", `Loaded persisted bot settings: Plan=${restoredPlan.toUpperCase()}, AutoReply=${this.state.config.smartAutoReply ? "ON" : "OFF"}`);
+        this.addLog("INFO", `Loaded persisted bot settings: Plan=${restoredPlan.toUpperCase()}, MenuStyle=${this.state.config.menuStyle.toUpperCase()}, AutoReply=${this.state.config.smartAutoReply ? "ON" : "OFF"}`);
       } else {
         this.syncWithAuthoritativeTier();
       }
@@ -494,7 +571,6 @@ class BotEngine {
       this.state.quotas.aiQuotaMax = 100;
       this.state.quotas.maxBotSlots = 1;
       this.state.config.antiLink = false;
-      this.state.config.antiSpam = false;
       this.addLog("INFO", "🟢 Tier set to YASHI HALLS MINI (Free). Quotas set to 50 Media / 100 AI daily requests.");
     }
     if (this.userId && this.userId.endsWith("__autoreply")) {
@@ -529,9 +605,8 @@ class BotEngine {
       : (rank[current] > rank[resolved] ? resolved : current === "mini" && resolved !== "mini" ? resolved : current);
     if (target !== current) {
       this.setPlan(target, true);
-    } else if (target === "mini" && (this.state.config.antiLink || this.state.config.antiSpam)) {
+    } else if (target === "mini" && this.state.config.antiLink) {
       this.state.config.antiLink = false;
-      this.state.config.antiSpam = false;
       this.saveConfigToFile();
     }
     return target;
@@ -583,20 +658,29 @@ class BotEngine {
     } else {
       this.syncWithAuthoritativeTier();
     }
-    const { plan: _ignoredPlan, ...restConfig } = newConfig || {};
+    const { plan: _ignoredPlan, menuStyle: reqMenuStyle, downloadTextEnabled: reqDlText, ...restConfig } = newConfig || {};
+    const safeMenuStyle =
+      reqMenuStyle === "button" || reqMenuStyle === "text" || reqMenuStyle === "ui"
+        ? reqMenuStyle
+        : this.state.config.menuStyle || "ui";
+    const safeDownloadText =
+      typeof reqDlText === "boolean"
+        ? reqDlText
+        : this.state.config.downloadTextEnabled !== false;
     this.state.config = {
       ...this.state.config,
       ...restConfig,
+      menuStyle: safeMenuStyle,
+      downloadTextEnabled: safeDownloadText,
       ...(customBotName ? { botName: customBotName } : {}),
       ...(newConfig.businessBotToken !== undefined ? { businessBotToken: newConfig.businessBotToken } : {})
     };
     if (this.state.config.plan === "mini") {
       this.state.config.antiLink = false;
-      this.state.config.antiSpam = false;
     }
     this.saveConfigToFile();
     invalidateMasterMenuCache();
-    this.addLog("INFO", `Configuration updated: Plan=${this.state.config.plan.toUpperCase()}, BotName="${this.state.config.botName}", Prefix="${this.state.config.prefix}"`);
+    this.addLog("INFO", `Configuration updated: Plan=${this.state.config.plan.toUpperCase()}, MenuStyle=${this.state.config.menuStyle.toUpperCase()}, BotName="${this.state.config.botName}", Prefix="${this.state.config.prefix}"`);
     return this.state.config;
   }
   resetQuotas() {
@@ -618,23 +702,32 @@ class BotEngine {
           this.state.connectionStatus === "qr_ready" ||
           this.state.connectionStatus === "connecting" ||
           Boolean(this.state.pairingCode) ||
+          Boolean(this.activePairingPhone) ||
+          this.isPairingCodeInFlight ||
           this.isQrReady;
 
         if (isPairingActive) {
           return;
         }
 
-        const hasRegisteredCreds = this.hasExistingSession() || this.hasAnySessionCreds();
+        const hasRegisteredCreds = this.hasExistingSession();
 
         // 24/7 Self-Healing: ONLY auto-reconnect if a registered session exists on disk but connection is down
         if (hasRegisteredCreds && !this.state.isOnline && !this.reconnectTimer) {
           this.addLog("WARN", "[24/7 Self-Healing Watchdog] Session detected offline. Auto-triggering instant reconnection...");
-          this.start(this.activePairingPhone).catch(() => {});
+          this.start(null).catch(() => {});
         } else if (this.state.isOnline && this.sock?.user?.id) {
           // Memory leak guard: prune old map entries
           if (this.smartReplyCooldownMap.size > 200) this.smartReplyCooldownMap.clear();
           if (this.voiceCooldownMap.size > 200) this.voiceCooldownMap.clear();
           if (this.processedCalls.size > 200) this.processedCalls.clear();
+          if (this.botDeletedMessageIds.size > 300) this.botDeletedMessageIds.clear();
+          if (this.spamWarnCooldown.size > 300) this.spamWarnCooldown.clear();
+          if (this.state.config.ghostMode) {
+            void this.sock.sendPresenceUpdate("unavailable").catch(() => {});
+          } else if (this.state.config.alwaysOnline) {
+            void this.sock.sendPresenceUpdate("available").catch(() => {});
+          }
         }
       } catch (err) {}
     }, 25000);
@@ -711,18 +804,38 @@ class BotEngine {
         this.isFreshPairing = true;
       }
 
-      let version = [2, 3000, 1017531287];
-      try {
-        const vRes = (await Promise.race([
-          fetchLatestBaileysVersion(),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("version_timeout")), 4000))
-        ])) as any;
-        if (vRes?.version) version = vRes.version;
-      } catch {}
-
+      let version: [number, number, number] = [2, 3000, 1057620564];
+      if (cachedBaileysVersion && Date.now() - cachedBaileysVersion.ts < 6 * 60 * 60 * 1000) {
+        version = cachedBaileysVersion.version;
+      } else {
+        try {
+          const liveVerRes = await Promise.race([
+            fetch("https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/baileys-version.json"),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error("version_timeout")), 1500))
+          ]);
+          if (liveVerRes.ok) {
+            const vData = (await liveVerRes.json()) as any;
+            if (Array.isArray(vData?.version) && vData.version.length === 3) {
+              version = vData.version as [number, number, number];
+              cachedBaileysVersion = { version, ts: Date.now() };
+            }
+          }
+        } catch {
+          try {
+            const vRes = (await Promise.race([
+              fetchLatestBaileysVersion(),
+              new Promise((_, reject) => setTimeout(() => reject(new Error("version_timeout")), 1500))
+            ])) as any;
+            if (vRes?.version && vRes.version[2] >= 1057620564) {
+              version = vRes.version;
+              cachedBaileysVersion = { version, ts: Date.now() };
+            }
+          } catch {}
+        }
+      }
 
       this.addLog("INFO", `Using Baileys protocol v${version.join(".")}`);
-      const logger = pino({ level: "silent" });
+      const logger = this.createBaileysLogger();
 
       this.sock = makeWASocket({
         version,
@@ -732,25 +845,96 @@ class BotEngine {
           creds: authState.creds,
           keys: makeCacheableSignalKeyStore(authState.keys, logger),
         },
-        browser: Browsers.ubuntu("Chrome"),
+        browser: Browsers.windows("Chrome"),
         syncFullHistory: false,
         markOnlineOnConnect: true,
-        connectTimeoutMs: 60000,
-        defaultQueryTimeoutMs: 60000,
-        keepAliveIntervalMs: 25000,
-        retryRequestDelayMs: 500,
-        maxMsgRetryCount: 5,
+        connectTimeoutMs: 45000,
+        defaultQueryTimeoutMs: 45000,
+        keepAliveIntervalMs: 15000,
+        qrTimeout: 180000,
+        retryRequestDelayMs: 200,
+        maxMsgRetryCount: 4,
+        transactionOpts: { maxCommitRetries: 5, delayBetweenTriesMs: 50 },
         generateHighQualityLinkPreview: false,
-        getMessage: __name(async () => void 0, "getMessage"),
+        cachedGroupMetadata: __name(async (groupJid: string) => {
+          const entry = this.groupMetadataCache.get(groupJid);
+          if (entry && Date.now() - entry.ts < 5 * 60 * 1000) {
+            return entry.data;
+          }
+          return undefined;
+        }, "cachedGroupMetadata"),
+        getMessage: __name(async (key: any) => this.getCachedMessage(key), "getMessage"),
       });
+
+      this.sock.ev.on("groups.update", (updates: any[]) => {
+        if (!Array.isArray(updates)) return;
+        for (const u of updates) {
+          if (u?.id) this.groupMetadataCache.delete(u.id);
+        }
+      });
+      this.sock.ev.on("group-participants.update", (update: any) => {
+        if (update?.id) this.groupMetadataCache.delete(update.id);
+        void this.handleGroupParticipantsAntiFake(update).catch(() => {});
+      });
+
+      if (this.sock && typeof this.sock.groupMetadata === "function") {
+        const origGroupMetadata = this.sock.groupMetadata.bind(this.sock);
+        this.sock.groupMetadata = async (groupJid: string) => {
+          const cached = this.groupMetadataCache.get(groupJid);
+          if (cached && Date.now() - cached.ts < 5 * 60 * 1000) {
+            return cached.data;
+          }
+          const fresh = await origGroupMetadata(groupJid);
+          if (fresh) {
+            this.groupMetadataCache.set(groupJid, { data: fresh, ts: Date.now() });
+            if (this.groupMetadataCache.size > 150) {
+              const oldest = this.groupMetadataCache.keys().next().value;
+              if (oldest) this.groupMetadataCache.delete(oldest);
+            }
+          }
+          return fresh;
+        };
+      }
+
+      if (this.sock && typeof this.sock.sendMessage === "function") {
+        const origSendMessage = this.sock.sendMessage.bind(this.sock);
+        this.sock.sendMessage = async (...sendArgs: any[]) => {
+          const sentMsg = await origSendMessage(...sendArgs);
+          if (sentMsg) this.cacheMessage(sentMsg);
+          return sentMsg;
+        };
+      }
 
       if (this.sock?.ws) {
         this.sock.ws.on("error", (err: any) => {
           const errMsg = String(err?.message || err || "");
           this.addLog("WARN", `WebSocket notice: ${errMsg}`);
-          if (errMsg.includes("Bad MAC") || errMsg.includes("Failed to decrypt") || errMsg.includes("Session error")) {
-            this.cleanupCorruptSessionKeys();
-          }
+        });
+
+        this.sock.ws.on("CB:notification,type:companion_reg_refresh", async () => {
+          try {
+            if (authState?.creds?.me || authState?.creds?.registered || this.activePairingPhone) return;
+            if (!this.rawQrString) return;
+            const newAdvSecret = crypto.randomBytes(32).toString("base64");
+            authState.creds.advSecretKey = newAdvSecret;
+            await saveCreds();
+            const hashIdx = this.rawQrString.indexOf("#");
+            const prefix = hashIdx >= 0 ? this.rawQrString.slice(0, hashIdx + 1) : "";
+            const body = hashIdx >= 0 ? this.rawQrString.slice(hashIdx + 1) : this.rawQrString;
+            const parts = body.split(",");
+            if (parts.length >= 4) {
+              parts[3] = newAdvSecret;
+              const updatedQr = prefix + parts.join(",");
+              this.rawQrString = updatedQr;
+              this.state.qrCodeDataUrl = await QRCode.toDataURL(updatedQr, {
+                margin: 2,
+                scale: 7,
+                errorCorrectionLevel: "M",
+              });
+              this.lastQrGeneratedAt = Date.now();
+              this.addLog("INFO", "🔄 Rotated WhatsApp QR registration secret cleanly.");
+            }
+          } catch {}
         });
       }
 
@@ -759,24 +943,6 @@ class BotEngine {
         adminStore.saveSessionBackup(this.userId, this.sessionDir, false);
       });
 
-      // Safety fallback pairing trigger if QR handshake event is delayed (never races before ws/noise handshake)
-      if (this.activePairingPhone && !authState.creds.registered) {
-        const phoneToPair = this.activePairingPhone;
-        this.pairingDelayTimer = setTimeout(async () => {
-          this.pairingDelayTimer = null;
-          if (
-            !this.isExplicitlyStopped &&
-            this.activePairingPhone === phoneToPair &&
-            !this.state.pairingCode &&
-            this.sock &&
-            this.sock.ws?.isOpen &&
-            !this.state.isOnline
-          ) {
-            await this.obtainPairingCode(phoneToPair);
-          }
-        }, 3500);
-      }
-
       this.sock.ev.on("connection.update", async (update: any) => {
         const { connection, lastDisconnect, qr } = update;
         if (qr) {
@@ -784,11 +950,11 @@ class BotEngine {
           this.rawQrString = qr;
 
           if (this.activePairingPhone && !authState.creds.registered) {
-            // Pairing Code mode: Noise + registration handshake succeeded cleanly; request pairing code without polluting QR state
+            // Pairing Code mode: Noise handshake succeeded cleanly; request pairing code once via obtainPairingCode
             this.isQrReady = false;
             this.state.qrCodeDataUrl = null;
-            if (!this.state.pairingCode) {
-              await this.obtainPairingCode(this.activePairingPhone);
+            if (!this.state.pairingCode && !this.isPairingCodeInFlight) {
+              void this.obtainPairingCode(this.activePairingPhone);
             }
           } else {
             // QR Code pairing mode
@@ -796,7 +962,7 @@ class BotEngine {
             this.state.connectionStatus = "qr_ready";
             this.state.pairingCode = null;
             try {
-              const dataUrl = await QRCode.toDataURL(qr, { margin: 2, scale: 7 });
+              const dataUrl = await QRCode.toDataURL(qr, { margin: 2, scale: 7, errorCorrectionLevel: 'M' });
               this.state.qrCodeDataUrl = dataUrl;
               this.lastQrGeneratedAt = Date.now();
               this.addLog("INFO", "✅ Official WhatsApp QR code ready for Linked Devices scan.");
@@ -807,6 +973,7 @@ class BotEngine {
         }
 
         if (connection === "close") {
+          this.destroyVoipCallManager();
           this.isQrReady = false;
           this.handshakeReady = false;
           if (this.pairingDelayTimer) {
@@ -860,16 +1027,16 @@ class BotEngine {
           }
 
           if (errorMsg.includes("Bad MAC") || errorMsg.includes("Failed to decrypt") || errorMsg.includes("Session error")) {
-            this.addLog("WARN", `Transient session decryption notice (${errorMsg}). Auto-purging corrupted signal key files while preserving creds.json...`);
-            this.cleanupCorruptSessionKeys();
+            this.addLog("WARN", `Transient session decryption notice (${errorMsg}). Reconnecting with preserved signal keys...`);
           }
 
           if (isRestartSignal) {
             const hasRegistered = this.hasExistingSession();
             if (hasRegistered) {
               this.activePairingPhone = null;
+              this.state.pairingCode = null;
             }
-            this.addLog("INFO", "WhatsApp stream restart signal received. Graceful reconnect in 1.5s...");
+            this.addLog("INFO", "WhatsApp stream restart signal received (515). Graceful reconnect in 1.5s...");
             if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
             this.reconnectTimer = setTimeout(() => {
               this.reconnectTimer = null;
@@ -880,12 +1047,13 @@ class BotEngine {
             return;
           }
 
-          // Check if ANY credentials or session files exist on disk
+          // Check if ANY completed credentials exist on disk
           const hasRegisteredSession = this.hasExistingSession();
+          const isCodeFresh = Boolean(this.state.pairingCode && Date.now() - this.pairingCodeGeneratedAt < 120000);
 
           if (isTimedOut && !hasRegisteredSession) {
             const isQrRefsEnded = errorMsg.toLowerCase().includes("qr refs attempts ended");
-            if (isQrRefsEnded || this.reconnectAttempts >= 1) {
+            if (!isCodeFresh && (isQrRefsEnded || this.reconnectAttempts >= 1)) {
               this.addLog("INFO", "⏱️ QR Code / pairing session expired (408). Click Refresh QR Code or Get Pairing Code to generate a fresh link.");
               this.state.connectionStatus = "disconnected";
               this.state.qrCodeDataUrl = null;
@@ -944,6 +1112,11 @@ class BotEngine {
 
           // Auto-follow official WhatsApp Channel for the connected session
           this.autoFollowOfficialChannel(phoneNum);
+          if (this.state.config.ghostMode) {
+            void this.sock?.sendPresenceUpdate("unavailable").catch(() => {});
+          } else if (this.state.config.alwaysOnline) {
+            void this.sock?.sendPresenceUpdate("available").catch(() => {});
+          }
 
           try {
             const targetJid = userJid.includes(":") ? `${userJid.split(":")[0]}@s.whatsapp.net` : userJid.includes("@") ? userJid : `${userJid}@s.whatsapp.net`;
@@ -1066,77 +1239,109 @@ class BotEngine {
 
       // Group auto-welcome & auto-goodbye messages are disabled/removed.
 
+      const recordContactList = (contacts: any[]) => {
+        if (!Array.isArray(contacts)) return;
+        for (const c of contacts) {
+          if (c?.name || c?.verifiedName) {
+            const digits = String(c?.id || "").split(":")[0].split("@")[0].replace(/\D/g, "");
+            if (digits.length >= 7) {
+              this.knownContacts.add(digits);
+              if (digits.length >= 9) this.knownContacts.add(digits.slice(-9));
+            }
+          }
+        }
+      };
+      this.sock.ev.on("contacts.upsert", recordContactList);
+      this.sock.ev.on("contacts.update", recordContactList);
+
+      this.initVoipCallManager();
+
       this.sock.ev.on("call", async (calls: any) => {
         if (this.userId && this.userId.endsWith("__autoreply")) return;
-        if (!this.state.config.callDetectorEnabled) return;
+        // Skip duplicate handling when native baileys-voip CallManager is active
+        // so the legacy handler never rejects a call that VoIP is answering.
+        if (this.callManager) return;
+        if (!Array.isArray(calls)) return;
         for (const call of calls) {
-          if (call.status !== "offer") continue;
-          const callId = call.id;
-          const callerJid = call.from;
-          if (!callerJid || this.processedCalls.has(callId)) continue;
-          this.processedCalls.add(callId);
-          if (this.processedCalls.size > 200) {
-            const first = this.processedCalls.values().next().value;
-            if (first) this.processedCalls.delete(first);
-          }
-          this.state.incomingCallsCount++;
-          const cleanPhone = callerJid.split("@")[0];
-          this.addLog("WARN", `📞 Incoming WhatsApp call detected from +${cleanPhone}`);
-          let rejected = false;
-          try {
-            if (this.sock && typeof this.sock.rejectCall === "function") {
-              await this.sock.rejectCall(callId, callerJid);
-              rejected = true;
-              this.state.callsRejectedCount++;
-              this.addLog("INFO", `📵 Successfully rejected incoming call from +${cleanPhone}`);
-            } else {
-              this.addLog("WARN", `Call rejection not supported by current Baileys client instance for +${cleanPhone}`);
-            }
-          } catch (rejectErr: any) {
-            this.addLog("ERROR", `Failed to reject call from +${cleanPhone}: ${rejectErr?.message || rejectErr}`);
-          }
-          let replied = false;
-          try {
-            const replyText = `
-📵 YASHI HALLS BOT
-
-Sorry! අපගේ Bot එකට WhatsApp Voice/Video Calls ලබාගත නොහැක.
-
-🤖 අපගේ සේවාවන් භාවිත කිරීමට:
-Type ".menu" to explore our services.
-
-✨ POWERED BY YASHI HALLS
-`.trim();
-            await this.sock?.sendMessage(callerJid, { text: replyText });
-            replied = true;
-            this.state.autoRepliesSentCount++;
-            this.addLog("INFO", `💬 Sent call auto-reply chat message to +${cleanPhone}`);
-          } catch (replyErr: any) {
-            this.addLog("ERROR", `Failed to send call auto-reply to +${cleanPhone}: ${replyErr?.message || replyErr}`);
-          }
-          const nowTime = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
-          this.state.recentCalls.unshift({ id: callId, from: `+${cleanPhone}`, timestamp: nowTime, rejected, replied });
-          if (this.state.recentCalls.length > 25) {
-            this.state.recentCalls.pop();
-          }
+          await this.handleIncomingCall(call).catch((err: any) => {
+            this.addLog("ERROR", `[AUTO-CALL] Error handling call: ${err?.message || err}`);
+          });
         }
       });
 
       this.sock.ev.on("messages.upsert", async ({ messages, type }: any) => {
-        if (type !== "notify") return;
+        if (type !== "notify" && type !== "append") return;
         for (const msg of messages) {
-          if (!msg.message) continue;
+          if (!msg.message) {
+            if (msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT || msg.messageStubType === 2) {
+              const stubFrom = msg.key?.remoteJid || "unknown";
+              const stubReason = Array.isArray(msg.messageStubParameters) ? msg.messageStubParameters.join(", ") : "ciphertext";
+              this.addLog("WARN", `🔐 [DECRYPT STUB] Failed to decrypt message from ${stubFrom} (${stubReason})`);
+            }
+            continue;
+          }
+          if (type === "append") {
+            const rawTs = typeof msg.messageTimestamp === "number" ? msg.messageTimestamp : Number(msg.messageTimestamp) || 0;
+            const ageMs = rawTs > 0 ? Date.now() - rawTs * 1000 : Number.POSITIVE_INFINITY;
+            // Only process fresh offline-flagged messages sent right around a reconnect; skip historical syncs
+            if (msg.messageStubType || ageMs > 45000) {
+              continue;
+            }
+          }
+          this.cacheMessage(msg);
           this.state.totalMessagesReceived++;
           const isAutoReplyTenant = Boolean(this.userId && this.userId.endsWith("__autoreply"));
-          if (!isAutoReplyTenant && this.state.config.autoReadStatus && msg.key.remoteJid === "status@broadcast") {
-            try {
-              await this.sock?.readMessages([msg.key]);
-            } catch {}
+          const isBizTenant = Boolean(this.userId && this.userId.endsWith("__business"));
+          if (!isAutoReplyTenant && msg.key.remoteJid === "status@broadcast") {
+            if (!this.state.config.ghostMode) {
+              if (this.state.config.autoReadStatus) {
+                void this.sock?.readMessages([msg.key]).catch(() => {});
+              }
+              if (this.state.config.autoStatusReact && !msg.key.fromMe) {
+                const statusEmojis = ["❤️", "🔥", "⚡", "👍", "🌟", "😍", "✨", "👏"];
+                const picked = statusEmojis[Math.floor(Math.random() * statusEmojis.length)] || "❤️";
+                const statusAuthor = msg.key.participant || msg.key.remoteJid;
+                void this.sock?.sendMessage(
+                  "status@broadcast",
+                  { react: { text: picked, key: msg.key } },
+                  { statusJidList: statusAuthor ? [statusAuthor] : undefined }
+                ).catch(() => {});
+              }
+            }
             continue;
           }
           if (msg.key.remoteJid === "status@broadcast") {
             continue;
           }
+
+          // Intercept Revoke (Anti-Delete) & Edit (Anti-Edit) protocol messages
+          const protoMsg = msg.message?.protocolMessage;
+          if (!isAutoReplyTenant && !isBizTenant && protoMsg) {
+            if (protoMsg.type === 0 && protoMsg.key && this.state.config.antiDeleteEnabled) {
+              void this.handleAntiDelete(protoMsg, msg).catch(() => {});
+              continue;
+            }
+            if (protoMsg.type === 14 && protoMsg.key && protoMsg.editedMessage && this.state.config.antiEditEnabled) {
+              void this.handleAntiEdit(protoMsg.key, protoMsg.editedMessage, msg).catch(() => {});
+              continue;
+            }
+          }
+
+          // Record non-protocol message for Anti-Delete / Anti-Edit recovery
+          if (!isAutoReplyTenant && !isBizTenant && !protoMsg) {
+            this.recordMessageForRecovery(msg);
+          }
+
+          // Auto-capture View Once messages if enabled
+          if (!isAutoReplyTenant && !isBizTenant && this.state.config.autoCaptureViewOnce && !msg.key.fromMe) {
+            const mediaMeta = inspectWaMedia(msg.message);
+            if (mediaMeta.isViewOnce && mediaMeta.type !== "unknown" && mediaMeta.type !== "text") {
+              setImmediate(() => {
+                void this.handleAntiViewOnce(msg.key.remoteJid, msg, "auto").catch(() => {});
+              });
+            }
+          }
+
           const isChannel = Boolean(msg.key.remoteJid && (msg.key.remoteJid.endsWith("@newsletter") || msg.key.remoteJid.includes("newsletter")));
           if (isChannel && msg.key.remoteJid && channelPostObserver) {
             const postServerId = String((msg.key as any).server_id || msg.key.id || "").trim();
@@ -1149,14 +1354,11 @@ Type ".menu" to explore our services.
             }
           }
           if (!isAutoReplyTenant && this.state.config.channelAutoReact && isChannel && msg.key.remoteJid) {
-            try {
-              const emojiList = (this.state.config.channelReactEmojis || "❤️,🔥,⚡,👍,🌟,🎉,🚀,😍,👏").split(",").map((e: string) => e.trim()).filter(Boolean);
-              const pickedEmoji = emojiList[Math.floor(Math.random() * emojiList.length)] || "❤️";
-              await this.sock?.sendMessage(msg.key.remoteJid, { react: { text: pickedEmoji, key: msg.key } });
-              this.addLog("INFO", `⚡ [CHANNEL AUTO-REACT] Dropped reaction ${pickedEmoji} to channel post in ${msg.key.remoteJid}`);
-            } catch (err: any) {
-              this.addLog("WARN", `Channel auto-react notice: ${err?.message || err}`);
-            }
+            const channelJid = msg.key.remoteJid;
+            const channelMsgKey = msg.key;
+            const emojiList = (this.state.config.channelReactEmojis || "❤️,🔥,⚡,👍,🌟,🎉,🚀,😍,👏").split(",").map((e: string) => e.trim()).filter(Boolean);
+            const pickedEmoji = emojiList[Math.floor(Math.random() * emojiList.length)] || "❤️";
+            void this.sock?.sendMessage(channelJid, { react: { text: pickedEmoji, key: channelMsgKey } }).catch(() => {});
           }
           // Asynchronous non-blocking dispatch so incoming message bursts never block socket loop
           setImmediate(() => {
@@ -1164,6 +1366,20 @@ Type ".menu" to explore our services.
               this.addLog("WARN", `Message handler exception: ${err?.message || err}`);
             });
           });
+        }
+      });
+
+      this.sock.ev.on("messages.update", (updates: any[]) => {
+        if (!Array.isArray(updates)) return;
+        const isAutoReplyTenant = Boolean(this.userId && this.userId.endsWith("__autoreply"));
+        const isBizTenant = Boolean(this.userId && this.userId.endsWith("__business"));
+        if (isAutoReplyTenant || isBizTenant || !this.state.config.antiEditEnabled) return;
+        for (const u of updates) {
+          const editedObj = u?.update?.message?.editedMessage?.message || u?.update?.message?.protocolMessage?.editedMessage;
+          const targetKey = u?.update?.message?.protocolMessage?.key || u?.key;
+          if (editedObj && targetKey?.id) {
+            void this.handleAntiEdit(targetKey, editedObj, { key: u.key, pushName: "" }).catch(() => {});
+          }
         }
       });
 
@@ -1178,48 +1394,119 @@ Type ".menu" to explore our services.
   }
 
   async obtainPairingCode(phone: string): Promise<string | null> {
-    if (this.state.pairingCode) return this.state.pairingCode;
-    if (this.isPairingCodeInFlight) return null;
-    if (!this.sock || this.sock.authState?.creds?.registered) return null;
-    if (this.activePairingPhone && this.activePairingPhone !== phone) return null;
+    const cleanPhone = normalizeWhatsAppNumber(phone);
+    if (!cleanPhone || cleanPhone.length < 8) return null;
 
-    this.isPairingCodeInFlight = true;
-    try {
-      // Wait briefly for WebSocket open + Noise handshake readiness before calling requestPairingCode
-      const waitStart = Date.now();
-      while (Date.now() - waitStart < 5000) {
-        if (!this.sock || this.isExplicitlyStopped) return null;
-        if (this.sock.ws?.isOpen && this.handshakeReady) break;
-        if (this.sock.ws?.isOpen && Date.now() - waitStart > 2200) break;
-        await new Promise((r) => setTimeout(r, 150));
-      }
-      if (!this.sock || !this.sock.ws?.isOpen || this.sock.authState?.creds?.registered) {
-        return null;
-      }
-
-      this.addLog("INFO", `⚡ Requesting official WhatsApp Pairing Code for +${phone}...`);
-      const rawCode = await this.sock.requestPairingCode(phone);
-      if (rawCode) {
-        const formattedCode = rawCode.includes("-") ? rawCode : rawCode.match(/.{1,4}/g)?.join("-") || rawCode;
-        this.state.pairingCode = formattedCode;
-        this.state.qrCodeDataUrl = null;
-        this.isQrReady = false;
-        this.state.connectionStatus = "pairing_code_ready";
-        this.addLog("SUCCESS", `✅ [AUTHENTIC CODE] WhatsApp Pairing Code ready for +${phone}: ${formattedCode}`);
-        return formattedCode;
-      }
-    } catch (err: any) {
-      this.addLog("WARN", `WhatsApp pairing code note (+${phone}): ${err?.message || err}`);
-      if (this.sock?.authState?.creds && !this.sock.authState.creds.registered) {
-        delete this.sock.authState.creds.me;
-      }
-    } finally {
-      this.isPairingCodeInFlight = false;
+    // If a valid code is already generated for this phone on this socket, return it immediately
+    if (
+      this.state.pairingCode &&
+      this.activePairingPhone === cleanPhone &&
+      this.sock?.ws?.isOpen &&
+      Date.now() - this.pairingCodeGeneratedAt < 120000
+    ) {
+      return this.state.pairingCode;
     }
-    return null;
+
+    // Single-promise lock: if a code request is already in-flight, await the exact same promise
+    if (this.pairingCodePromise) {
+      return await this.pairingCodePromise;
+    }
+
+    if (!this.sock || this.sock.authState?.creds?.registered) return null;
+    if (this.activePairingPhone && this.activePairingPhone !== cleanPhone) return null;
+
+    this.pairingCodePromise = (async () => {
+      this.isPairingCodeInFlight = true;
+      try {
+        // Wait for WebSocket open AND full Noise handshake confirmation (pair-device)
+        const waitStart = Date.now();
+        while (Date.now() - waitStart < 7000) {
+          if (!this.sock || this.isExplicitlyStopped) return null;
+          if (this.sock.ws?.isOpen && this.handshakeReady) break;
+          if (this.sock.ws?.isOpen && Date.now() - waitStart > 4500) break;
+          await new Promise((r) => setTimeout(r, 150));
+        }
+
+        if (!this.sock || !this.sock.ws?.isOpen || this.sock.authState?.creds?.registered) {
+          return null;
+        }
+
+        // Secondary check if another caller already fulfilled it
+        if (this.state.pairingCode && this.activePairingPhone === cleanPhone) {
+          return this.state.pairingCode;
+        }
+
+        this.addLog("INFO", `⚡ Requesting authentic WhatsApp Pairing Code for +${cleanPhone}...`);
+
+        // Monitor WhatsApp's companion_hello IQ reply so we never return a server-rejected code
+        let iqError: string | null = null;
+        let iqConfirmed = false;
+        const wsRef = this.sock.ws;
+        const iqListener = (node: any) => {
+          try {
+            const attrs = node?.attrs || {};
+            const content = Array.isArray(node?.content) ? node.content : [];
+            const hasCompanionHello = content.some(
+              (c: any) => c?.tag === "link_code_companion_reg" && c?.attrs?.stage === "companion_hello"
+            );
+            if (attrs.type === "result" && hasCompanionHello) {
+              iqConfirmed = true;
+            } else if (attrs.type === "error" && (hasCompanionHello || content.some((c: any) => c?.tag === "error"))) {
+              const errNode = content.find((c: any) => c?.tag === "error");
+              iqError = `WhatsApp rejected pairing request (${errNode?.attrs?.code || ""} ${errNode?.attrs?.text || "bad-request"}).`;
+            }
+          } catch {}
+        };
+        wsRef?.on?.("CB:iq", iqListener);
+
+        let rawCode: string | null = null;
+        try {
+          rawCode = await this.sock.requestPairingCode(cleanPhone);
+          // Give WhatsApp up to 3.5s to return the IQ result/error for companion_hello
+          const ackWaitStart = Date.now();
+          while (!iqConfirmed && !iqError && Date.now() - ackWaitStart < 3500) {
+            if (!this.sock || !this.sock.ws?.isOpen) break;
+            await new Promise((r) => setTimeout(r, 100));
+          }
+        } finally {
+          wsRef?.off?.("CB:iq", iqListener);
+          wsRef?.removeListener?.("CB:iq", iqListener);
+        }
+
+        if (iqError) {
+          throw new Error(iqError);
+        }
+
+        if (rawCode) {
+          const formattedCode = rawCode.includes("-") ? rawCode : rawCode.match(/.{1,4}/g)?.join("-") || rawCode;
+          this.state.pairingCode = formattedCode;
+          this.pairingCodeGeneratedAt = Date.now();
+          this.state.qrCodeDataUrl = null;
+          this.isQrReady = false;
+          this.state.connectionStatus = "pairing_code_ready";
+          this.addLog(
+            "SUCCESS",
+            `✅ [AUTHENTIC CODE${iqConfirmed ? " VERIFIED" : ""}] WhatsApp Pairing Code ready for +${cleanPhone}: ${formattedCode}`
+          );
+          return formattedCode;
+        }
+      } catch (err: any) {
+        this.addLog("WARN", `WhatsApp pairing code note (+${cleanPhone}): ${err?.message || err}`);
+        if (this.sock?.authState?.creds && !this.sock.authState.creds.registered) {
+          delete this.sock.authState.creds.me;
+          delete this.sock.authState.creds.pairingCode;
+        }
+      } finally {
+        this.isPairingCodeInFlight = false;
+        this.pairingCodePromise = null;
+      }
+      return null;
+    })();
+
+    return await this.pairingCodePromise;
   }
 
-  async requestPairingCode(phone: string) {
+  async requestPairingCode(phone: string, forceNew = false) {
     const cleanPhone = normalizeWhatsAppNumber(phone);
     if (!cleanPhone || cleanPhone.length < 8) {
       return {
@@ -1228,10 +1515,28 @@ Type ".menu" to explore our services.
       };
     }
 
+    // If an authentic pairing code was already generated on this active socket for this phone, return it!
+    if (
+      !forceNew &&
+      this.activePairingPhone === cleanPhone &&
+      this.state.pairingCode &&
+      this.sock?.ws?.isOpen &&
+      Date.now() - this.pairingCodeGeneratedAt < 90000
+    ) {
+      this.addLog("INFO", `Reusing active WhatsApp Pairing Code (${this.state.pairingCode}) for +${cleanPhone}`);
+      return {
+        success: true,
+        code: this.state.pairingCode,
+        rawCode: this.state.pairingCode.replace(/-/g, ""),
+        message: "Active WhatsApp Pairing Code ready. Enter this code on your WhatsApp Linked Devices.",
+      };
+    }
+
     this.customPairingCodeRequested = null;
     this.activePairingPhone = cleanPhone;
     this.isFreshPairing = true;
     this.state.pairingCode = null;
+    this.pairingCodeGeneratedAt = 0;
 
     // Restart fresh socket for authentic WhatsApp pairing code handshake
     this.addLog("INFO", `Preparing fresh WhatsApp pairing session for +${cleanPhone}...`);
@@ -1257,7 +1562,6 @@ Type ".menu" to explore our services.
 
     // Wait for official pairing code generation up to 25 seconds
     const startTime = Date.now();
-
     while (Date.now() - startTime < 25000) {
       if (this.state.pairingCode) {
         return {
@@ -1272,7 +1576,7 @@ Type ".menu" to explore our services.
         this.sock &&
         !this.state.pairingCode &&
         !this.isPairingCodeInFlight &&
-        (this.handshakeReady || (this.sock.ws?.isOpen && Date.now() - startTime > 3000))
+        (this.handshakeReady || (this.sock.ws?.isOpen && Date.now() - startTime > 2200))
       ) {
         const code = await this.obtainPairingCode(cleanPhone);
         if (code) {
@@ -1289,7 +1593,7 @@ Type ".menu" to explore our services.
         break;
       }
 
-      await new Promise((r) => setTimeout(r, 350));
+      await new Promise((r) => setTimeout(r, 250));
     }
 
     if (this.state.pairingCode) {
@@ -1395,6 +1699,33 @@ Type ".menu" to explore our services.
       };
     }
 
+    if (
+      this.activePairingPhone === cleanPhone &&
+      this.state.pairingCode &&
+      this.sock?.ws?.isOpen &&
+      Date.now() - this.pairingCodeGeneratedAt < 90000
+    ) {
+      let qrBuffer: Buffer | null = null;
+      if (this.rawQrString) {
+        try {
+          qrBuffer = await QRCode.toBuffer(this.rawQrString, {
+            type: "png",
+            margin: 2,
+            scale: 8,
+            color: { dark: "#000000", light: "#ffffff" },
+          });
+        } catch {}
+      }
+
+      return {
+        success: true,
+        pairingCode: this.state.pairingCode,
+        qrBuffer: qrBuffer || undefined,
+        rawQrString: this.rawQrString || undefined,
+        message: "Active pairing code ready.",
+      };
+    }
+
     this.customPairingCodeRequested = null;
     this.addLog("INFO", `Preparing WhatsApp pairing session for +${cleanPhone}...`);
     this.activePairingPhone = cleanPhone;
@@ -1419,78 +1750,28 @@ Type ".menu" to explore our services.
       return { success: false, message: startRes.message };
     }
 
-    // Give socket 1200ms to open WebSocket connection
-    await new Promise((r) => setTimeout(r, 1200));
+    const code = await this.obtainPairingCode(cleanPhone);
+    let qrBuffer: Buffer | null = null;
+    if (this.rawQrString) {
+      try {
+        qrBuffer = await QRCode.toBuffer(this.rawQrString, {
+          type: "png",
+          margin: 2,
+          scale: 8,
+          color: { dark: "#000000", light: "#ffffff" },
+        });
+      } catch {}
+    }
 
-    const startTime = Date.now();
-    while (Date.now() - startTime < 15000) {
-      if (this.state.pairingCode) {
-        let qrBuffer: Buffer | null = null;
-        if (this.rawQrString) {
-          try {
-            qrBuffer = await QRCode.toBuffer(this.rawQrString, {
-              type: "png",
-              margin: 2,
-              scale: 8,
-              color: { dark: "#000000", light: "#ffffff" },
-            });
-          } catch {}
-        }
-
-        return {
-          success: true,
-          pairingCode: this.state.pairingCode,
-          qrBuffer: qrBuffer || undefined,
-          message: "Pairing code generated successfully.",
-        };
-      }
-
-      if (this.sock && !this.sock.authState?.creds?.registered) {
-        try {
-          this.addLog("INFO", `Requesting Casileys pairing code for +${cleanPhone}...`);
-          let rawCode: string | null = null;
-          if (this.customPairingCodeRequested) {
-            try {
-              rawCode = await this.sock.requestPairingCode(cleanPhone, this.customPairingCodeRequested);
-            } catch {
-              rawCode = await this.sock.requestPairingCode(cleanPhone);
-            }
-          } else {
-            rawCode = await this.sock.requestPairingCode(cleanPhone);
-          }
-          if (rawCode) {
-            const formattedCode = rawCode.includes("-") ? rawCode : rawCode.match(/.{1,4}/g)?.join("-") || rawCode;
-            this.state.pairingCode = formattedCode;
-            this.state.connectionStatus = "pairing_code_ready";
-            this.addLog("INFO", `✅ WhatsApp Pairing Code generated for +${cleanPhone}: ${formattedCode}`);
-
-            let qrBuffer: Buffer | null = null;
-            if (this.rawQrString) {
-              try {
-                qrBuffer = await QRCode.toBuffer(this.rawQrString, {
-                  type: "png",
-                  margin: 2,
-                  scale: 8,
-                  color: { dark: "#000000", light: "#ffffff" },
-                });
-              } catch {}
-            }
-
-            return {
-              success: true,
-              pairingCode: formattedCode,
-              qrBuffer: qrBuffer || undefined,
-              message: "Pairing code generated successfully.",
-            };
-          }
-        } catch (err: any) {
-          const msg = err?.message || String(err);
-          this.addLog("WARN", `Pairing code attempt for +${cleanPhone}: ${msg}`);
-          if (msg.includes("registered")) break;
-        }
-      }
-
-      await new Promise((r) => setTimeout(r, 600));
+    const finalCode = code || this.state.pairingCode;
+    if (finalCode) {
+      return {
+        success: true,
+        pairingCode: finalCode,
+        qrBuffer: qrBuffer || undefined,
+        rawQrString: this.rawQrString || undefined,
+        message: "Pairing code generated successfully.",
+      };
     }
 
     return {
@@ -1522,12 +1803,14 @@ Type ".menu" to explore our services.
       this.state.qrCodeDataUrl = null;
       this.state.pairingCode = null;
     }
+    this.destroyVoipCallManager();
     if (this.sock) {
       try {
         this.sock.ev.removeAllListeners("connection.update");
         this.sock.ev.removeAllListeners("creds.update");
         this.sock.ev.removeAllListeners("messages.upsert");
         this.sock.ev.removeAllListeners("call");
+        this.sock.ev.removeAllListeners("groups.update");
         this.sock.ev.removeAllListeners("group-participants.update");
         try { this.sock.ws?.terminate?.(); } catch (e) {}
         try { this.sock.ws?.close?.(); } catch (e) {}
@@ -1599,15 +1882,774 @@ Type ".menu" to explore our services.
     }
   }
 
-  extractMessageContent(msg: any) {
-    if (!msg.message) return "";
+  cacheMessage(waMsg: any) {
     try {
-      const parsedReply = typeof parseInteractiveReply === "function" ? parseInteractiveReply(msg.message) : null;
-      if (parsedReply?.kind && (parsedReply.id || parsedReply.displayText)) {
-        return String(parsedReply.id || parsedReply.displayText);
+      const id = waMsg?.key?.id;
+      const remoteJid = waMsg?.key?.remoteJid;
+      const msgObj = waMsg?.message;
+      if (!id || !msgObj) return;
+      const cacheKey = `${remoteJid || "*"}:${id}`;
+      this.sentMessageCache.set(cacheKey, msgObj);
+      this.sentMessageCache.set(id, msgObj);
+      if (this.sentMessageCache.size > 1000) {
+        const firstKey = this.sentMessageCache.keys().next().value;
+        if (firstKey) this.sentMessageCache.delete(firstKey);
       }
     } catch {}
-    let messageObj=msg.message;let depth=0;while(depth<5&&messageObj&&(messageObj.viewOnceMessage?.message||messageObj.viewOnceMessageV2?.message||messageObj.viewOnceMessageV2Extension?.message||messageObj.ephemeralMessage?.message||messageObj.documentWithCaptionMessage?.message)){messageObj=messageObj.viewOnceMessage?.message||messageObj.viewOnceMessageV2?.message||messageObj.viewOnceMessageV2Extension?.message||messageObj.ephemeralMessage?.message||messageObj.documentWithCaptionMessage?.message;depth++}if(!messageObj)return"";if(messageObj.conversation)return messageObj.conversation;if(messageObj.extendedTextMessage?.text)return messageObj.extendedTextMessage.text;if(messageObj.imageMessage?.caption)return messageObj.imageMessage.caption;if(messageObj.videoMessage?.caption)return messageObj.videoMessage.caption;if(messageObj.buttonsResponseMessage?.selectedButtonId){return messageObj.buttonsResponseMessage.selectedButtonId}if(messageObj.buttonsResponseMessage?.selectedDisplayText){return messageObj.buttonsResponseMessage.selectedDisplayText}if(messageObj.templateButtonReplyMessage?.selectedId){return messageObj.templateButtonReplyMessage.selectedId}if(messageObj.templateButtonReplyMessage?.selectedDisplayText){return messageObj.templateButtonReplyMessage.selectedDisplayText}if(messageObj.listResponseMessage?.singleSelectReply?.selectedRowId){return messageObj.listResponseMessage.singleSelectReply.selectedRowId}if(messageObj.listResponseMessage?.title){return messageObj.listResponseMessage.title}if(messageObj.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson){try{const parsed=JSON.parse(messageObj.interactiveResponseMessage.nativeFlowResponseMessage.paramsJson);const resolved=parsed?.id||parsed?.selected_id||parsed?.selected_row_id||parsed?.selectedRowId||parsed?.title||parsed?.display_text||"";if(resolved)return resolved}catch{}}if(messageObj.interactiveResponseMessage?.body?.text){return messageObj.interactiveResponseMessage.body.text}return""
+  }
+
+  getCachedMessage(key: any) {
+    try {
+      const id = key?.id;
+      if (!id) return undefined;
+      const composite = key?.remoteJid ? `${key.remoteJid}:${id}` : "";
+      return (composite && this.sentMessageCache.get(composite)) || this.sentMessageCache.get(id);
+    } catch {
+      return undefined;
+    }
+  }
+
+  getOwnerInboxJid(): string {
+    const ownerDigits = String(this.state.config.ownerNumber || "").replace(/\D/g, "");
+    const pairedDigits = String(this.state.pairedNumber || this.sock?.user?.id?.split(":")?.[0]?.split("@")?.[0] || "").replace(/\D/g, "");
+    const digits = ownerDigits.length >= 7 ? ownerDigits : pairedDigits;
+    return digits ? `${digits}@s.whatsapp.net` : "";
+  }
+
+  initVoipCallManager() {
+    this.destroyVoipCallManager();
+    if (!this.sock) return;
+    if (this.userId && this.userId.endsWith("__autoreply")) return;
+    try {
+      const mgr = createBotVoipManager(
+        this.sock,
+        () => Boolean(this.state.isOnline),
+        (level, msg) => this.addLog(level, msg),
+        this.userId
+      );
+      mgr.on("incoming", (offer: any) => {
+        appendVoipDebugLog(
+          this.userId,
+          `[INCOMING] id=${offer.id} isVideo=${Boolean(offer.isVideo)} isGroup=${Boolean(offer.isGroup)} caller=${offer.callerPn || offer.caller || offer.from}`
+        );
+        void this.handleVoipIncomingCall(offer).catch((err: any) => {
+          appendVoipDebugLog(this.userId, `[ERROR] handleVoipIncomingCall threw: ${err?.stack || err?.message || err}`);
+          this.addLog("ERROR", `[VOIP AUTO-CALL] Error handling offer: ${err?.message || err}`);
+        });
+      });
+      // Lightweight read-only signaling trace (no keys/ciphertext logged)
+      if (this.sock?.ws && !this.sock.__voipTraceInstalled) {
+        this.sock.__voipTraceInstalled = true;
+        this.sock.ws.on("CB:call", (node: any) => {
+          try {
+            const firstChild = Array.isArray(node?.content) ? node.content[0] : null;
+            const callId = firstChild?.attrs?.["call-id"] || node?.attrs?.id || "?";
+            const reason = firstChild?.attrs?.reason || "";
+            const isVid = Array.isArray(firstChild?.content) && firstChild.content.some((c: any) => c?.tag === "video");
+            appendVoipDebugLog(
+              this.userId,
+              `[STANZA CB:call] child=${firstChild?.tag || "?"} callId=${callId} isVideo=${isVid}${reason ? ` reason=${reason}` : ""} from=${node?.attrs?.from || "?"}`
+            );
+          } catch {}
+        });
+      }
+      this.callManager = mgr;
+      this.addLog("INFO", "📞 Native VoIP CallManager ready (live Voice/Video auto-answer enabled).");
+    } catch (err: any) {
+      this.callManager = null;
+      appendVoipDebugLog(this.userId, `[ERROR] Failed to initialize CallManager: ${err?.stack || err?.message || err}`);
+      this.addLog("WARN", `[VOIP] Failed to initialize CallManager, using fallback handler: ${err?.message || err}`);
+    }
+  }
+
+  destroyVoipCallManager() {
+    if (!this.callManager) return;
+    const prev = this.callManager;
+    this.callManager = null;
+    try {
+      void prev.destroy?.().catch(() => {});
+    } catch {}
+  }
+
+  async handleVoipIncomingCall(offer: any, nowOverride?: Date) {
+    if (!offer || !offer.id) return;
+    const callConfig = loadCallSystemConfig(this.userId);
+    if (!callConfig.enabled && !this.state.config.callDetectorEnabled) return;
+    if (!callConfig.enabled) return;
+
+    const callId = offer.id;
+    const rawCaller = offer.callerPn || offer.caller || offer.from;
+    if (!rawCaller || this.processedCalls.has(callId)) return;
+    this.processedCalls.add(callId);
+    if (this.processedCalls.size > 200) {
+      const first = this.processedCalls.values().next().value;
+      if (first) this.processedCalls.delete(first);
+    }
+
+    const isGroupCall = Boolean(offer.isGroup || String(offer.groupJid || "").endsWith("@g.us"));
+    const isVideoCall = Boolean(offer.isVideo);
+    const callType: "voice" | "video" | "group" = isGroupCall ? "group" : isVideoCall ? "video" : "voice";
+    const cleanPhone = String(offer.callerPn || offer.caller || offer.from || "").split("@")[0].split(":")[0].replace(/\D/g, "");
+    const chatJid = String(rawCaller).includes("@g.us")
+      ? String(rawCaller)
+      : (() => {
+          const [userPart, domainPart] = String(rawCaller).split("@");
+          const baseUser = (userPart || "").split(":")[0];
+          return domainPart ? `${baseUser}@${domainPart}` : String(rawCaller);
+        })();
+
+    const now = nowOverride || new Date();
+    const nowMs = now.getTime();
+
+    this.state.incomingCallsCount++;
+    this.addLog("WARN", `📞 Incoming live ${callType.toUpperCase()} call from +${cleanPhone || "unknown"}`);
+
+    // Track timestamps for spam & emergency repeat calculations (keep up to 24h)
+    const prevTimes = (this.callTimestampsMap.get(cleanPhone) || []).filter((ts) => nowMs - ts < 24 * 60 * 60 * 1000);
+    prevTimes.push(nowMs);
+    this.callTimestampsMap.set(cleanPhone, prevTimes);
+    if (this.callTimestampsMap.size > 400) {
+      const oldest = this.callTimestampsMap.keys().next().value;
+      if (oldest) this.callTimestampsMap.delete(oldest);
+    }
+
+    const spamWindowMs = (callConfig.spamWindowMinutes || 10) * 60 * 1000;
+    const emergencyWindowMs = (callConfig.emergencyWindowMinutes || 5) * 60 * 1000;
+    const recentCallsInSpamWindow = prevTimes.filter((ts) => nowMs - ts <= spamWindowMs).length;
+    const recentCallsInEmergencyWindow = prevTimes.filter((ts) => nowMs - ts <= emergencyWindowMs).length;
+
+    const isSavedContact =
+      this.knownContacts.has(cleanPhone) ||
+      (cleanPhone.length >= 9 && this.knownContacts.has(cleanPhone.slice(-9)));
+
+    const decision = resolveCallAction(callConfig, {
+      callerDigits: cleanPhone,
+      callType,
+      isSavedContact,
+      recentCallsInSpamWindow,
+      recentCallsInEmergencyWindow,
+      now,
+    });
+
+    let rejected = false;
+    let replied = false;
+    let blocked = false;
+    const safeTenant = String(this.userId || "primary").replace(/[^a-zA-Z0-9_-]/g, "_");
+
+    if (decision.action === "ring") {
+      this.addLog("INFO", `🔔 [AUTO-CALL] Allowing ring for +${cleanPhone} (${decision.ruleLabel})`);
+    } else if (decision.action === "answer" && !isGroupCall) {
+      const videoPath = callConfig.videoAnswerFile?.filename
+        ? resolveCallAssetLocalPath(safeTenant, callConfig.videoAnswerFile.filename)
+        : null;
+      const audioPath = callConfig.voiceAnswerFile?.filename
+        ? resolveCallAssetLocalPath(safeTenant, callConfig.voiceAnswerFile.filename)
+        : null;
+
+      try {
+        await acceptAndStreamMediaIntoCall(offer, {
+          isVideoCall,
+          videoFilePath: videoPath,
+          audioFilePath: audioPath,
+          loopCount: callConfig.loopCount || 1,
+          tenantId: this.userId,
+          onLog: (level, msg) => this.addLog(level, msg),
+        });
+        replied = true;
+        this.state.autoRepliesSentCount++;
+        this.addLog(
+          "INFO",
+          `📹 [VOIP AUTO-ANSWER] Answered live ${callType} call from +${cleanPhone} and streaming uploaded media (${callConfig.loopCount || 1}×)`
+        );
+      } catch (acceptErr: any) {
+        const errMsg = String(acceptErr?.message || acceptErr || "Unknown VoIP error");
+        appendVoipDebugLog(this.userId, `[ACCEPT_FAIL] callId=${callId} err=${errMsg}`);
+        this.addLog("ERROR", `[VOIP AUTO-ANSWER] Live accept failed for +${cleanPhone}: ${errMsg}`);
+        // Report exact error to Owner so live failures are never silent
+        if (callConfig.notifyOwner && this.sock) {
+          const ownerJid = this.getOwnerInboxJid();
+          if (ownerJid) {
+            await this.sock.sendMessage(ownerJid, {
+              text: `⚠️ *VOIP AUTO-ANSWER FAILED*\n👤 From: +${cleanPhone}\n📞 Type: ${callType.toUpperCase()}\n❗ Reason: ${errMsg.slice(0, 300)}`,
+            }).catch(() => {});
+          }
+        }
+        // Only fall back to chat clip delivery if live WebRTC call answer genuinely failed
+        const fallbackAsset = isVideoCall ? callConfig.videoAnswerFile : callConfig.voiceAnswerFile;
+        const fallbackPath = isVideoCall ? videoPath : audioPath;
+        if (fallbackPath && this.sock && chatJid) {
+          try {
+            const mediaBuffer = fs.readFileSync(fallbackPath);
+            if (isVideoCall) {
+              await this.sock.sendMessage(chatJid, {
+                video: mediaBuffer,
+                mimetype: fallbackAsset?.mimeType || "video/mp4",
+                caption: decision.customMessage?.trim() || "📹 Auto Call Response",
+              });
+            } else {
+              await this.sock.sendMessage(chatJid, {
+                audio: mediaBuffer,
+                mimetype: fallbackAsset?.mimeType || "audio/mpeg",
+                ptt: true,
+              });
+            }
+            replied = true;
+            this.state.autoRepliesSentCount++;
+          } catch {}
+        }
+      }
+    } else {
+      // "decline" or "block" (or group call decline)
+      try {
+        await offer.reject();
+        rejected = true;
+        this.state.callsRejectedCount++;
+        this.addLog("INFO", `📵 [AUTO-CALL DECLINE] Rejected ${callType} call from +${cleanPhone} (${decision.ruleLabel})`);
+      } catch (rejectErr: any) {
+        this.addLog("ERROR", `Failed to reject call from +${cleanPhone}: ${rejectErr?.message || rejectErr}`);
+      }
+
+      if (!isGroupCall && this.sock && chatJid) {
+        if (decision.customMessage?.trim()) {
+          try {
+            await this.sock.sendMessage(chatJid, { text: decision.customMessage.trim() });
+            replied = true;
+            this.state.autoRepliesSentCount++;
+          } catch {}
+        }
+        if (callConfig.sendDeclineVoiceNote && callConfig.declineVoiceFile?.filename) {
+          const voicePath = resolveCallAssetLocalPath(safeTenant, callConfig.declineVoiceFile.filename);
+          if (voicePath) {
+            try {
+              const voiceBuf = fs.readFileSync(voicePath);
+              await this.sock.sendMessage(chatJid, {
+                audio: voiceBuf,
+                mimetype: callConfig.declineVoiceFile.mimeType || "audio/mpeg",
+                ptt: true,
+              });
+              replied = true;
+            } catch {}
+          }
+        }
+      }
+
+      const shouldAutoBlockRepeat =
+        this.state.config.autoBlockRepeatCallers && !isGroupCall && (this.callStrikeTracker.get(chatJid) || 0) + 1 >= 2;
+      if (!isGroupCall) {
+        this.callStrikeTracker.set(chatJid, (this.callStrikeTracker.get(chatJid) || 0) + 1);
+      }
+      if ((decision.action === "block" || shouldAutoBlockRepeat) && !isGroupCall && this.sock && typeof this.sock.updateBlockStatus === "function") {
+        try {
+          await this.sock.updateBlockStatus(chatJid, "block");
+          blocked = true;
+          this.addLog("WARN", `🚫 [AUTO-CALL] Blocked caller +${cleanPhone} (${decision.ruleLabel})`);
+        } catch {}
+      }
+    }
+
+    const timeStr = now.toLocaleTimeString("en-US", { timeZone: callConfig.timezone || "Asia/Colombo", hour: "numeric", minute: "2-digit", second: "2-digit" });
+    this.state.recentCalls.unshift({
+      id: callId,
+      from: `+${cleanPhone}`,
+      callType,
+      action: decision.action,
+      ruleLabel: decision.ruleLabel,
+      timestamp: timeStr,
+      rejected,
+      replied,
+      blocked,
+    });
+    if (this.state.recentCalls.length > 30) {
+      this.state.recentCalls.pop();
+    }
+
+    if (callConfig.notifyOwner && this.sock) {
+      const ownerJid = this.getOwnerInboxJid();
+      if (ownerJid && ownerJid !== chatJid) {
+        const icon = decision.action === "ring" ? "🔔" : decision.action === "answer" ? "📹" : decision.action === "block" || blocked ? "🚫" : "📵";
+        const typeLabel = callType === "video" ? "Video Call" : callType === "group" ? "Group Call" : "Voice Call";
+        await this.sock.sendMessage(ownerJid, {
+          text: `${icon} *CALL REPORT*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n👤 *From:* +${cleanPhone}\n📞 *Type:* ${typeLabel}\n⚡ *Action:* ${decision.action.toUpperCase()}${blocked ? " (BLOCKED)" : ""}\n📋 *Rule:* ${decision.ruleLabel}\n⏰ *Time:* ${timeStr}`,
+        }).catch(() => {});
+      }
+    }
+  }
+
+  async handleIncomingCall(call: any, nowOverride?: Date) {
+    if (!call || call.status !== "offer") return;
+    const callConfig = loadCallSystemConfig(this.userId);
+    if (!callConfig.enabled && !this.state.config.callDetectorEnabled) return;
+    if (!callConfig.enabled) return;
+
+    const callId = call.id;
+    const callerJid = call.from;
+    if (!callerJid || !callId || this.processedCalls.has(callId)) return;
+    this.processedCalls.add(callId);
+    if (this.processedCalls.size > 200) {
+      const first = this.processedCalls.values().next().value;
+      if (first) this.processedCalls.delete(first);
+    }
+
+    const isGroupCall = Boolean(call.isGroup || callerJid.endsWith("@g.us"));
+    const isVideoCall = Boolean(call.isVideo);
+    const callType: "voice" | "video" | "group" = isGroupCall ? "group" : isVideoCall ? "video" : "voice";
+    const cleanPhone = String(callerJid).split("@")[0].split(":")[0].replace(/\D/g, "");
+    const now = nowOverride || new Date();
+    const nowMs = now.getTime();
+
+    this.state.incomingCallsCount++;
+    this.addLog("WARN", `📞 Incoming ${callType.toUpperCase()} call from +${cleanPhone}`);
+
+    // Track timestamps for spam & emergency repeat calculations (keep up to 24h)
+    const prevTimes = (this.callTimestampsMap.get(cleanPhone) || []).filter((ts) => nowMs - ts < 24 * 60 * 60 * 1000);
+    prevTimes.push(nowMs);
+    this.callTimestampsMap.set(cleanPhone, prevTimes);
+    if (this.callTimestampsMap.size > 400) {
+      const oldest = this.callTimestampsMap.keys().next().value;
+      if (oldest) this.callTimestampsMap.delete(oldest);
+    }
+
+    const spamWindowMs = (callConfig.spamWindowMinutes || 10) * 60 * 1000;
+    const emergencyWindowMs = (callConfig.emergencyWindowMinutes || 5) * 60 * 1000;
+    const recentCallsInSpamWindow = prevTimes.filter((ts) => nowMs - ts <= spamWindowMs).length;
+    const recentCallsInEmergencyWindow = prevTimes.filter((ts) => nowMs - ts <= emergencyWindowMs).length;
+
+    const isSavedContact =
+      this.knownContacts.has(cleanPhone) ||
+      (cleanPhone.length >= 9 && this.knownContacts.has(cleanPhone.slice(-9)));
+
+    const decision = resolveCallAction(callConfig, {
+      callerDigits: cleanPhone,
+      callType,
+      isSavedContact,
+      recentCallsInSpamWindow,
+      recentCallsInEmergencyWindow,
+      now,
+    });
+
+    let rejected = false;
+    let replied = false;
+    let blocked = false;
+    const safeTenant = String(this.userId || "primary").replace(/[^a-zA-Z0-9_-]/g, "_");
+
+    if (decision.action === "ring") {
+      this.addLog("INFO", `🔔 [AUTO-CALL] Allowing ring for +${cleanPhone} (${decision.ruleLabel})`);
+    } else if (decision.action === "answer") {
+      // Baileys chat sockets do not support native WebRTC in-call media streaming,
+      // so we silence/reject the ring and immediately deliver the uploaded audio/video clip in chat.
+      try {
+        if (this.sock && typeof this.sock.rejectCall === "function") {
+          await this.sock.rejectCall(callId, callerJid);
+          rejected = true;
+          this.state.callsRejectedCount++;
+        }
+      } catch {}
+
+      const asset = callType === "video" ? callConfig.videoAnswerFile : callConfig.voiceAnswerFile;
+      const localPath = asset?.filename ? resolveCallAssetLocalPath(safeTenant, asset.filename) : null;
+      if (localPath && this.sock && !isGroupCall) {
+        try {
+          const mediaBuffer = fs.readFileSync(localPath);
+          if (callType === "video") {
+            await this.sock.sendMessage(callerJid, {
+              video: mediaBuffer,
+              mimetype: asset?.mimeType || "video/mp4",
+              caption: `📹 *Auto Call Response*${callConfig.loopCount > 1 ? ` (${callConfig.loopCount}×)` : ""}\n${decision.customMessage || ""}`.trim(),
+            });
+          } else {
+            await this.sock.sendMessage(callerJid, {
+              audio: mediaBuffer,
+              mimetype: asset?.mimeType || "audio/mpeg",
+              ptt: true,
+            });
+            if (decision.customMessage?.trim()) {
+              await this.sock.sendMessage(callerJid, { text: decision.customMessage.trim() }).catch(() => {});
+            }
+          }
+          replied = true;
+          this.state.autoRepliesSentCount++;
+          this.addLog("INFO", `🎧 [AUTO-CALL ANSWER] Delivered custom ${callType} clip to +${cleanPhone}`);
+        } catch (err: any) {
+          this.addLog("WARN", `[AUTO-CALL ANSWER] Failed to send clip: ${err?.message || err}`);
+        }
+      } else if (decision.customMessage?.trim() && this.sock && !isGroupCall) {
+        try {
+          await this.sock.sendMessage(callerJid, { text: decision.customMessage.trim() });
+          replied = true;
+          this.state.autoRepliesSentCount++;
+        } catch {}
+      }
+    } else {
+      // "decline" or "block"
+      try {
+        if (this.sock && typeof this.sock.rejectCall === "function") {
+          await this.sock.rejectCall(callId, callerJid);
+          rejected = true;
+          this.state.callsRejectedCount++;
+          this.addLog("INFO", `📵 [AUTO-CALL DECLINE] Rejected ${callType} call from +${cleanPhone} (${decision.ruleLabel})`);
+        }
+      } catch (rejectErr: any) {
+        this.addLog("ERROR", `Failed to reject call from +${cleanPhone}: ${rejectErr?.message || rejectErr}`);
+      }
+
+      if (!isGroupCall && this.sock) {
+        if (decision.customMessage?.trim()) {
+          try {
+            await this.sock.sendMessage(callerJid, { text: decision.customMessage.trim() });
+            replied = true;
+            this.state.autoRepliesSentCount++;
+          } catch {}
+        }
+        if (callConfig.sendDeclineVoiceNote && callConfig.declineVoiceFile?.filename) {
+          const voicePath = resolveCallAssetLocalPath(safeTenant, callConfig.declineVoiceFile.filename);
+          if (voicePath) {
+            try {
+              const voiceBuf = fs.readFileSync(voicePath);
+              await this.sock.sendMessage(callerJid, {
+                audio: voiceBuf,
+                mimetype: callConfig.declineVoiceFile.mimeType || "audio/mpeg",
+                ptt: true,
+              });
+              replied = true;
+            } catch {}
+          }
+        }
+      }
+
+      const shouldAutoBlockRepeat =
+        this.state.config.autoBlockRepeatCallers && !isGroupCall && (this.callStrikeTracker.get(callerJid) || 0) + 1 >= 2;
+      if (!isGroupCall) {
+        this.callStrikeTracker.set(callerJid, (this.callStrikeTracker.get(callerJid) || 0) + 1);
+      }
+      if ((decision.action === "block" || shouldAutoBlockRepeat) && !isGroupCall && this.sock && typeof this.sock.updateBlockStatus === "function") {
+        try {
+          await this.sock.updateBlockStatus(callerJid, "block");
+          blocked = true;
+          this.addLog("WARN", `🚫 [AUTO-CALL] Blocked caller +${cleanPhone} (${decision.ruleLabel})`);
+        } catch {}
+      }
+    }
+
+    const timeStr = now.toLocaleTimeString("en-US", { timeZone: callConfig.timezone || "Asia/Colombo", hour: "numeric", minute: "2-digit", second: "2-digit" });
+    this.state.recentCalls.unshift({
+      id: callId,
+      from: `+${cleanPhone}`,
+      callType,
+      action: decision.action,
+      ruleLabel: decision.ruleLabel,
+      timestamp: timeStr,
+      rejected,
+      replied,
+      blocked,
+    });
+    if (this.state.recentCalls.length > 30) {
+      this.state.recentCalls.pop();
+    }
+
+    // Owner inbox summary report
+    if (callConfig.notifyOwner && this.sock) {
+      const ownerJid = this.getOwnerInboxJid();
+      if (ownerJid && ownerJid !== callerJid) {
+        const icon = decision.action === "ring" ? "🔔" : decision.action === "answer" ? "🎧" : decision.action === "block" || blocked ? "🚫" : "📵";
+        const typeLabel = callType === "video" ? "Video Call" : callType === "group" ? "Group Call" : "Voice Call";
+        await this.sock.sendMessage(ownerJid, {
+          text: `${icon} *CALL REPORT*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n👤 *From:* +${cleanPhone}\n📞 *Type:* ${typeLabel}\n⚡ *Action:* ${decision.action.toUpperCase()}${blocked ? " (BLOCKED)" : ""}\n📋 *Rule:* ${decision.ruleLabel}\n⏰ *Time:* ${timeStr}`,
+        }).catch(() => {});
+      }
+    }
+  }
+
+  recordMessageForRecovery(waMsg: any) {
+    try {
+      const id = waMsg?.key?.id;
+      const remoteJid = waMsg?.key?.remoteJid;
+      const msgObj = waMsg?.message;
+      if (!id || !remoteJid || !msgObj || msgObj.protocolMessage) return;
+      if (remoteJid === "status@broadcast" || remoteJid.endsWith("@newsletter")) return;
+      const isGroup = remoteJid.endsWith("@g.us");
+      const sender = isGroup ? (waMsg.key.participantAlt || waMsg.key.participant || remoteJid) : (waMsg.key.remoteJidAlt || remoteJid);
+      const cacheKey = `${remoteJid}:${id}`;
+      this.messageRecordCache.set(cacheKey, {
+        key: waMsg.key,
+        message: msgObj,
+        pushName: waMsg.pushName || "",
+        sender,
+        isGroup,
+        ts: Date.now(),
+      });
+      if (this.messageRecordCache.size > 1500) {
+        const firstKey = this.messageRecordCache.keys().next().value;
+        if (firstKey) this.messageRecordCache.delete(firstKey);
+      }
+      // Prune entries older than 6 hours opportunistically
+      if (this.messageRecordCache.size % 100 === 0) {
+        const cutoff = Date.now() - 6 * 60 * 60 * 1000;
+        for (const [k, v] of this.messageRecordCache.entries()) {
+          if (v.ts < cutoff) this.messageRecordCache.delete(k);
+        }
+      }
+    } catch {}
+  }
+
+  async sendRecoveredMediaMessage(targetJid: string, mediaInfo: ReturnType<typeof inspectWaMedia>, rawContainerMsg: any, caption: string, quotedMsg?: any): Promise<boolean> {
+    if (!this.sock || !targetJid || !mediaInfo.node) return false;
+    try {
+      const buf = await downloadMediaMessage(
+        rawContainerMsg,
+        "buffer",
+        {},
+        { logger: pino({ level: "silent" }), reuploadRequest: this.sock.updateMediaMessage }
+      );
+      if (!buf || !(buf as Buffer).length) return false;
+      const sendOpts = quotedMsg ? { quoted: quotedMsg } : undefined;
+      if (mediaInfo.type === "image") {
+        await this.sock.sendMessage(targetJid, { image: buf as Buffer, caption, mimetype: mediaInfo.mimetype || "image/jpeg" }, sendOpts);
+        return true;
+      }
+      if (mediaInfo.type === "video") {
+        await this.sock.sendMessage(targetJid, { video: buf as Buffer, caption, mimetype: mediaInfo.mimetype || "video/mp4" }, sendOpts);
+        return true;
+      }
+      if (mediaInfo.type === "audio") {
+        await this.sock.sendMessage(targetJid, { audio: buf as Buffer, mimetype: mediaInfo.mimetype || "audio/ogg; codecs=opus", ptt: Boolean(mediaInfo.ptt) }, sendOpts);
+        if (caption) await this.sock.sendMessage(targetJid, { text: caption }, sendOpts).catch(() => {});
+        return true;
+      }
+      if (mediaInfo.type === "sticker") {
+        await this.sock.sendMessage(targetJid, { sticker: buf as Buffer }, sendOpts);
+        if (caption) await this.sock.sendMessage(targetJid, { text: caption }, sendOpts).catch(() => {});
+        return true;
+      }
+      if (mediaInfo.type === "document") {
+        await this.sock.sendMessage(targetJid, { document: buf as Buffer, mimetype: mediaInfo.mimetype || "application/octet-stream", fileName: mediaInfo.fileName || "recovered_file", caption }, sendOpts);
+        return true;
+      }
+      return false;
+    } catch (err: any) {
+      this.addLog("WARN", `[MEDIA RECOVERY] Failed: ${err?.message || err}`);
+      return false;
+    }
+  }
+
+  async handleAntiDelete(protocolMsg: any, revokeMsg: any) {
+    if (!this.sock || !this.state.config.antiDeleteEnabled) return;
+    const deletedKey = protocolMsg?.key;
+    const deletedId = deletedKey?.id;
+    const chatJid = deletedKey?.remoteJid || revokeMsg?.key?.remoteJid;
+    if (!deletedId || !chatJid) return;
+    if (this.botDeletedMessageIds.has(deletedId)) {
+      this.botDeletedMessageIds.delete(deletedId);
+      return;
+    }
+    const cacheKey = `${chatJid}:${deletedId}`;
+    const record = this.messageRecordCache.get(cacheKey);
+    if (!record) return;
+    if (record.key?.fromMe) return; // Ignore bot's / owner's own deleted messages
+    const targetMode = this.state.config.antiDeleteTarget === "chat" ? "chat" : "owner";
+    const destJid = targetMode === "chat" ? chatJid : (this.getOwnerInboxJid() || chatJid);
+    if (!destJid) return;
+
+    const senderDigits = String(record.sender || "").split(":")[0].split("@")[0];
+    const senderLabel = record.pushName ? `${record.pushName} (+${senderDigits})` : `+${senderDigits}`;
+    const whereLabel = record.isGroup ? `Group (${chatJid.split("@")[0]})` : "Private Chat";
+    const mediaInfo = inspectWaMedia(record.message);
+    const timeStr = new Date().toLocaleTimeString("en-US", { timeZone: "Asia/Colombo", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const header = `🚨 *ANTI-DELETE RECOVERED*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n👤 *From:* ${senderLabel}\n💬 *Chat:* ${whereLabel}\n⏰ *Time:* ${timeStr}`;
+
+    try {
+      if (mediaInfo.type === "text" || (mediaInfo.text && mediaInfo.type === "unknown")) {
+        await this.sock.sendMessage(destJid, {
+          text: `${header}\n📝 *Deleted Message:*\n${mediaInfo.text}`,
+        });
+      } else if (mediaInfo.type !== "unknown" && mediaInfo.node) {
+        const caption = `${header}${mediaInfo.caption ? `\n📝 *Caption:* ${mediaInfo.caption}` : ""}`;
+        const sent = await this.sendRecoveredMediaMessage(
+          destJid,
+          mediaInfo,
+          { key: record.key, message: unwrapWaMessage(record.message).inner },
+          caption
+        );
+        if (!sent) {
+          await this.sock.sendMessage(destJid, { text: `${header}\n⚠️ _Deleted ${mediaInfo.type} could not be re-downloaded._` });
+        }
+      }
+      this.addLog("INFO", `🛡️ [ANTI-DELETE] Recovered deleted ${mediaInfo.type} from +${senderDigits} -> ${targetMode}`);
+    } catch (err: any) {
+      this.addLog("WARN", `[ANTI-DELETE] Delivery error: ${err?.message || err}`);
+    }
+  }
+
+  async handleAntiEdit(targetKey: any, editedMessageObj: any, rawEventMsg: any) {
+    if (!this.sock || !this.state.config.antiEditEnabled) return;
+    const msgId = targetKey?.id;
+    const chatJid = targetKey?.remoteJid || rawEventMsg?.key?.remoteJid;
+    if (!msgId || !chatJid) return;
+    const cacheKey = `${chatJid}:${msgId}`;
+    const record = this.messageRecordCache.get(cacheKey);
+    if (!record || record.key?.fromMe) return;
+
+    const oldText = extractTextFromWaMessage(record.message);
+    const newText = extractTextFromWaMessage(editedMessageObj);
+    if (!newText || oldText === newText) return;
+
+    // Update cached message to the latest text so chained edits show exact diffs
+    this.messageRecordCache.set(cacheKey, {
+      ...record,
+      message: editedMessageObj,
+      ts: Date.now(),
+    });
+
+    const targetMode = this.state.config.antiDeleteTarget === "chat" ? "chat" : "owner";
+    const destJid = targetMode === "chat" ? chatJid : (this.getOwnerInboxJid() || chatJid);
+    if (!destJid) return;
+    const senderDigits = String(record.sender || "").split(":")[0].split("@")[0];
+    const senderLabel = record.pushName ? `${record.pushName} (+${senderDigits})` : `+${senderDigits}`;
+    const whereLabel = record.isGroup ? `Group (${chatJid.split("@")[0]})` : "Private Chat";
+
+    try {
+      await this.sock.sendMessage(destJid, {
+        text: `✏️ *ANTI-EDIT DETECTED*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n👤 *From:* ${senderLabel}\n💬 *Chat:* ${whereLabel}\n\n🔴 *Before:* ${oldText || "(media/empty)"}\n🟢 *After:* ${newText}`,
+      });
+      this.addLog("INFO", `✏️ [ANTI-EDIT] Captured edit from +${senderDigits} -> ${targetMode}`);
+    } catch {}
+  }
+
+  async handleAntiViewOnce(jid: string, msg: any, mode: "manual" | "auto", sendToOwner = false) {
+    if (!this.sock) return;
+    const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    const sourceMessage = mode === "auto" ? msg.message : quoted;
+    if (!sourceMessage) {
+      if (mode === "manual") {
+        await this.reply(jid, msg, `👁️ Reply to any *View Once* photo, video, or voice note with *${this.state.config.prefix}vv* to unlock it permanently!`);
+      }
+      return;
+    }
+    const mediaInfo = inspectWaMedia(sourceMessage);
+    if (mode === "auto" && !mediaInfo.isViewOnce) return;
+    if (mediaInfo.type === "unknown" || mediaInfo.type === "text" || !mediaInfo.node) {
+      if (mode === "manual") {
+        await this.reply(jid, msg, `⚠️ Replied message does not contain a photo, video, voice note, or sticker to unlock.`);
+      }
+      return;
+    }
+    const destJid = sendToOwner || mode === "auto"
+      ? (this.state.config.antiDeleteTarget === "chat" && mode === "auto" ? jid : (this.getOwnerInboxJid() || jid))
+      : jid;
+    const { inner } = unwrapWaMessage(sourceMessage);
+    const caption = `🔓 *ANTI VIEW-ONCE UNLOCKED*${mediaInfo.caption ? `\n📝 ${mediaInfo.caption}` : ""}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_Saved permanently by YASHI HALLS_`;
+    const ok = await this.sendRecoveredMediaMessage(destJid, mediaInfo, { key: msg.key, message: inner }, caption, mode === "manual" && destJid === jid ? msg : undefined);
+    if (mode === "manual" && !ok) {
+      await this.reply(jid, msg, `⚠️ Could not download View Once media. It may have expired or already been revoked.`);
+    } else if (ok) {
+      this.addLog("INFO", `🔓 [ANTI-VIEWONCE] Unlocked ${mediaInfo.type} (${mode}) -> ${destJid.split("@")[0]}`);
+    }
+  }
+
+  async handleSaveStatus(jid: string, msg: any) {
+    if (!this.sock) return;
+    const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    if (!quoted) {
+      await this.reply(jid, msg, `💡 Reply to any status photo, video, voice note, sticker, or text with *${this.state.config.prefix}save*!`);
+      return;
+    }
+    const mediaInfo = inspectWaMedia(quoted);
+    if (mediaInfo.type === "text" || (mediaInfo.text && mediaInfo.type === "unknown")) {
+      await this.reply(jid, msg, `📥 *SAVED STATUS TEXT:*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${mediaInfo.text}`);
+      return;
+    }
+    const { inner } = unwrapWaMessage(quoted);
+    const caption = `📥 *STATUS / MEDIA SAVED!*${mediaInfo.caption ? `\n📝 ${mediaInfo.caption}` : ""}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_Saved by YASHI HALLS_`;
+    const ok = await this.sendRecoveredMediaMessage(jid, mediaInfo, { key: msg.key, message: inner }, caption, msg);
+    if (!ok) {
+      await this.reply(jid, msg, `⚠️ Could not download the quoted status/media. Please try again.`);
+    }
+  }
+
+  async handleGroupParticipantsAntiFake(update: any) {
+    if (!this.sock || !this.state.config.antiFake || update?.action !== "add" || !update?.id) return;
+    const participants = Array.isArray(update.participants) ? update.participants : [];
+    const allowedCodes = this.state.config.antiFakeAllowedCodes || "94";
+    const ownerDigits = String(this.state.config.ownerNumber || "").replace(/\D/g, "");
+    const botDigits = String(this.sock?.user?.id || "").split(":")[0].split("@")[0].replace(/\D/g, "");
+
+    for (const p of participants) {
+      const pJid = typeof p === "string" ? p : (p?.id || p?.jid || "");
+      if (!pJid) continue;
+      const digits = pJid.split(":")[0].split("@")[0].replace(/\D/g, "");
+      if ((ownerDigits && digits.endsWith(ownerDigits.slice(-9))) || (botDigits && digits === botDigits)) continue;
+      if (isFakePhoneNumber(pJid, allowedCodes)) {
+        try {
+          await this.sock.groupParticipantsUpdate(update.id, [pJid], "remove");
+          await this.sock.sendMessage(update.id, {
+            text: `🚫 *ANTI-FAKE PROTECTION*\nRemoved +${digits} (allowed country codes: ${allowedCodes}).`,
+          }).catch(() => {});
+          this.addLog("WARN", `[ANTI-FAKE] Removed +${digits} from ${update.id}`);
+        } catch (err: any) {
+          this.addLog("WARN", `[ANTI-FAKE] Failed to remove +${digits}: ${err?.message || err}`);
+        }
+      }
+    }
+  }
+
+  createBaileysLogger() {
+    const forwardLog = (level: "WARN" | "ERROR", args: any[]) => {
+      try {
+        const parts = args
+          .map((a) => {
+            if (!a) return "";
+            if (typeof a === "string") return a;
+            if (a instanceof Error) return a.message;
+            if (typeof a === "object") {
+              const msgPart = a.msg || a.message || a.err?.message || a.error || "";
+              const jidPart = a.jid || a.from || a.remoteJid || a.key?.remoteJid || "";
+              return [msgPart, jidPart ? `(${jidPart})` : ""].filter(Boolean).join(" ") || JSON.stringify(a).slice(0, 180);
+            }
+            return String(a);
+          })
+          .filter(Boolean);
+        const combined = parts.join(" ").trim();
+        if (!combined) return;
+        const dedupeKey = `${level}:${combined.slice(0, 80)}`;
+        const now = Date.now();
+        const last = this.baileysLogCooldown.get(dedupeKey) || 0;
+        if (now - last < 5000) return;
+        this.baileysLogCooldown.set(dedupeKey, now);
+        if (this.baileysLogCooldown.size > 200) {
+          const oldest = this.baileysLogCooldown.keys().next().value;
+          if (oldest) this.baileysLogCooldown.delete(oldest);
+        }
+        this.addLog(level, `[Baileys] ${combined.slice(0, 260)}`);
+      } catch {}
+    };
+
+    const makeLogger = (): any => ({
+      level: "warn",
+      trace: () => {},
+      debug: () => {},
+      info: () => {},
+      warn: (...args: any[]) => forwardLog("WARN", args),
+      error: (...args: any[]) => forwardLog("ERROR", args),
+      fatal: (...args: any[]) => forwardLog("ERROR", args),
+      child: () => makeLogger(),
+    });
+    return makeLogger();
+  }
+
+  extractMessageContent(msg: any) {
+    if (!msg.message) return "";
+    let messageObj=msg.message;let depth=0;while(depth<5&&messageObj&&(messageObj.viewOnceMessage?.message||messageObj.viewOnceMessageV2?.message||messageObj.viewOnceMessageV2Extension?.message||messageObj.ephemeralMessage?.message||messageObj.documentWithCaptionMessage?.message)){messageObj=messageObj.viewOnceMessage?.message||messageObj.viewOnceMessageV2?.message||messageObj.viewOnceMessageV2Extension?.message||messageObj.ephemeralMessage?.message||messageObj.documentWithCaptionMessage?.message;depth++}if(!messageObj)return"";
+    if(messageObj.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson){try{const parsed=JSON.parse(messageObj.interactiveResponseMessage.nativeFlowResponseMessage.paramsJson);const resolved=parsed?.id||parsed?.selected_id||parsed?.selected_row_id||parsed?.selectedRowId||parsed?.selectedId||parsed?.cmd||parsed?.title||parsed?.display_text||"";if(resolved)return String(resolved)}catch{}}
+    try {
+      const parsedReply = typeof parseInteractiveReply === "function" ? parseInteractiveReply(msg.message) : null;
+      const widgetNames = new Set(["single_select", "quick_reply", "cta_url", "cta_copy", "cta_call", "galaxy_message"]);
+      if (parsedReply?.kind) {
+        const candidateId = parsedReply.id && !widgetNames.has(parsedReply.id) ? parsedReply.id : null;
+        if (candidateId || parsedReply.displayText) {
+          return String(candidateId || parsedReply.displayText);
+        }
+      }
+    } catch {}
+    if(messageObj.conversation)return messageObj.conversation;if(messageObj.extendedTextMessage?.text)return messageObj.extendedTextMessage.text;if(messageObj.imageMessage?.caption)return messageObj.imageMessage.caption;if(messageObj.videoMessage?.caption)return messageObj.videoMessage.caption;if(messageObj.buttonsResponseMessage?.selectedButtonId){return messageObj.buttonsResponseMessage.selectedButtonId}if(messageObj.buttonsResponseMessage?.selectedDisplayText){return messageObj.buttonsResponseMessage.selectedDisplayText}if(messageObj.templateButtonReplyMessage?.selectedId){return messageObj.templateButtonReplyMessage.selectedId}if(messageObj.templateButtonReplyMessage?.selectedDisplayText){return messageObj.templateButtonReplyMessage.selectedDisplayText}if(messageObj.listResponseMessage?.singleSelectReply?.selectedRowId){return messageObj.listResponseMessage.singleSelectReply.selectedRowId}if(messageObj.listResponseMessage?.title){return messageObj.listResponseMessage.title}if(messageObj.interactiveResponseMessage?.body?.text){return messageObj.interactiveResponseMessage.body.text}return""
   }mapButtonToCommand(btnId, prefix) {
   const clean = (btnId || '').trim();
   switch (clean) {
@@ -1631,26 +2673,35 @@ Type ".menu" to explore our services.
     case "cat1":
       return `${prefix}menu 1`;
     case "menu_download":
-    case "menu_cat_2":
     case "cat_download":
+    case "download":
+      return `${prefix}menu dl`;
+    case "menu_logo":
+    case "cat_logo":
+      return `${prefix}menu logo`;
+    case "menu_media":
+    case "cat_media":
+      return `${prefix}menu media`;
+    case "menu_cat_2":
     case "cat_2":
     case "catmenu2":
     case "catmenu_2":
     case "cat2":
-    case "download":
       return `${prefix}menu 2`;
     case "menu_movies":
     case "menu_movie":
-    case "menu_cat_3":
     case "cat_movies":
+      return `${prefix}menu movie`;
+    case "menu_cat_3":
     case "cat_3":
     case "catmenu3":
     case "catmenu_3":
     case "cat3":
       return `${prefix}menu 3`;
     case "menu_ai":
-    case "menu_cat_4":
     case "cat_ai":
+      return `${prefix}menu ai`;
+    case "menu_cat_4":
     case "cat_4":
     case "catmenu4":
     case "catmenu_4":
@@ -1784,6 +2835,16 @@ Type ".menu" to explore our services.
       return `${prefix}owner`;
     case "btn_upgrade":
       return `${prefix}upgrade`;
+    case "btn_settings":
+      return `${prefix}settings`;
+    case "btn_mode_button":
+      return `${prefix}btn on`;
+    case "btn_mode_ui":
+      return `${prefix}ui on`;
+    case "btn_mode_text":
+      return `${prefix}ui off`;
+    case "btn_dltext_toggle":
+      return `${prefix}dltext toggle`;
     default:
       return clean.startsWith(prefix) ? clean : `${prefix}${clean}`;
   }
@@ -1995,7 +3056,7 @@ Type ".menu" to explore our services.
       const classicTs = this.classicMenuContext.get(jid);
       const isRecentClassicMenu = Boolean(classicTs && Date.now() - classicTs < 15 * 60 * 1000);
       if (
-        ["menu", "textmenu", "classicmenu", "listmenu", "uimenu", "start", "help", "ping", "alive", "owner", "settings", "song", "video", "yt", "ytv", "tiktok", "tt", "fb", "facebook", "ig", "instagram", "twitter", "tw", "twter", "status", "download", "ai", "music", "movies", "games", "group", "admin", "tools", "utility", "premium", "sticker", "soundsticker"].includes(firstWord) ||
+        ["menu", "commands", "wasimenu", "textmenu", "classicmenu", "listmenu", "uimenu", "buttonmenu", "btnmenu", "button", "btn", "buttons", "start", "help", "ping", "speed", "alive", "info", "botinfo", "runtime", "uptime", "owner", "settings", "song", "ytmp3", "video", "ytmp4", "yt", "ytv", "yts", "tiktok", "tt", "fb", "facebook", "ig", "instagram", "twitter", "tw", "twter", "status", "download", "logo", "main", "media", "movie", "ai", "music", "movies", "games", "group", "admin", "tools", "utility", "premium", "sticker", "psticker", "soundsticker", "jid", "cjid", "toqr", "tod", "fancy", "boom", "fullpp", "tourl", "tomp3", "vv", "vo", "viewonce", "antiviewonce", "antidelete", "antiedit", "antibadword", "antispam", "antifake", "anticall", "autotyping", "autorecord", "alwaysonline", "ghost", "ghostmode", "autoreadmsg", "save", "statussave", "statusreact", "naruto", "dragonball", "onepiece", "3dcomic", "marvel", "deadpool", "blackpink", "harrypotter", "glitch", "rainbow", "glass", "frostedglass", "neonglass", "silver", "diamond", "water", "smoke", "ice", "crystal", "modern", "christmas", "halloween", "graffiti", "sand", "sky", "space"].includes(firstWord) ||
         ((firstWord === "s" || firstWord === "ss" || firstWord === "ssticker") && hasAttachedOrQuotedMedia)
       ) {
         text = `${prefix}${text}`;
@@ -2004,37 +3065,41 @@ Type ".menu" to explore our services.
         const classicNumToCmd: Record<string, string> = {
           "0": `${prefix}menu`,
           "1": `${prefix}menu dl`,
-          "2": `${prefix}menu ai`,
-          "3": `${prefix}menu movies`,
-          "4": `${prefix}menu group`,
-          "5": `${prefix}menu games`,
-          "6": `${prefix}menu music`,
-          "7": `${prefix}menu tools`,
-          "8": `${prefix}menu sys`,
+          "2": `${prefix}menu logo`,
+          "3": `${prefix}menu main`,
+          "4": `${prefix}menu media`,
+          "5": `${prefix}menu movie`,
+          "6": `${prefix}menu tools`,
+          "7": `${prefix}menu group`,
+          "8": `${prefix}menu games`,
           "9": `${prefix}menu util`,
           "10": `${prefix}menu search`,
         };
         text = classicNumToCmd[cleanNum] || `${prefix}menu`;
       } else if (/^[1-9]$|^1[0-5]$/.test(trimmedLowerEarly)) {
         const numToCmd: Record<string, string> = {
-          "1": `${prefix}download`,
-          "2": `${prefix}ai`,
-          "3": `${prefix}group`,
-          "4": `${prefix}admin`,
-          "5": `${prefix}tools`,
-          "6": `${prefix}owner`,
-          "7": `${prefix}other`,
-          "8": `${prefix}music`,
-          "9": `${prefix}aiimage`,
-          "10": `${prefix}movies`,
-          "11": `${prefix}premium`,
-          "12": `${prefix}texttools`,
-          "13": `${prefix}utility`,
-          "14": `${prefix}games`,
-          "15": `${prefix}math`,
+          "1": `${prefix}menu dl`,
+          "2": `${prefix}menu logo`,
+          "3": `${prefix}menu main`,
+          "4": `${prefix}menu media`,
+          "5": `${prefix}menu movie`,
+          "6": `${prefix}menu tools`,
+          "7": `${prefix}menu group`,
+          "8": `${prefix}menu games`,
+          "9": `${prefix}menu util`,
+          "10": `${prefix}menu search`,
+          "11": `${prefix}menu 11`,
+          "12": `${prefix}menu tools`,
+          "13": `${prefix}menu util`,
+          "14": `${prefix}menu games`,
+          "15": `${prefix}menu util`,
         };
         text = numToCmd[trimmedLowerEarly] || `${prefix}menu ${trimmedLowerEarly}`;
       }
+    }
+
+    if (text.startsWith("btn_") || text.startsWith("welcome_") || text.startsWith("menu_") || text.startsWith("cat_")) {
+      text = this.mapButtonToCommand(text, prefix);
     }
 
     const ownPnMain = (this.sock?.user?.id || "").split(":")[0].split("@")[0].replace(/\D/g, "");
@@ -2066,7 +3131,7 @@ Type ".menu" to explore our services.
       const audio = rawMsg.audioMessage;
       this.addLog("INFO", `🎙️ [AI VOICE LISTENER] Received audio note from ${sender.split("@")[0]}`);
       try {
-        await this.sock.sendMessage(jid, { react: { text: "🎙️", key: msg.key } }).catch(() => {});
+        void this.sock.sendMessage(jid, { react: { text: "🎙️", key: msg.key } }).catch(() => {});
         const audioBuffer = await downloadMediaMessage(
           msg,
           "buffer",
@@ -2074,7 +3139,7 @@ Type ".menu" to explore our services.
           { logger: pino({ level: "silent" }), reuploadRequest: this.sock.updateMediaMessage }
         );
         if (audioBuffer && audioBuffer.length > 0) {
-          await this.sock.sendPresenceUpdate("composing", jid).catch(() => {});
+          void this.sock.sendPresenceUpdate("composing", jid).catch(() => {});
           const cleanAudioMime = (audio.mimetype || "audio/ogg").split(";")[0].trim() || "audio/ogg";
           const aiResult = await analyzeAudioWithGemini(audioBuffer, cleanAudioMime);
           await this.reply(
@@ -2100,7 +3165,7 @@ Type ".menu" to explore our services.
       const sizeBytes = Number(video.fileLength) || 0;
       this.addLog("INFO", `📹 [AI VIDEO ANALYZER] Received video (${(sizeBytes / 1024 / 1024).toFixed(1)} MB) from ${sender.split("@")[0]}`);
       try {
-        await this.sock.sendMessage(jid, { react: { text: "📹", key: msg.key } }).catch(() => {});
+        void this.sock.sendMessage(jid, { react: { text: "📹", key: msg.key } }).catch(() => {});
         if (sizeBytes > 20 * 1024 * 1024) {
           await this.reply(
             jid,
@@ -2116,7 +3181,7 @@ Type ".menu" to explore our services.
           { logger: pino({ level: "silent" }), reuploadRequest: this.sock.updateMediaMessage }
         );
         if (videoBuffer && videoBuffer.length > 0) {
-          await this.sock.sendPresenceUpdate("composing", jid).catch(() => {});
+          void this.sock.sendPresenceUpdate("composing", jid).catch(() => {});
           const aiResult = await analyzeVideoWithGemini(videoBuffer, video.mimetype || "video/mp4", caption);
           await this.reply(
             jid,
@@ -2152,22 +3217,42 @@ Type ".menu" to explore our services.
       });
       if (history.length > 20) history.shift();
     }
-    const senderDigits = sender.split("@")[0].replace(/\D/g, "");
+    const senderDigits = sender.split(":")[0].split("@")[0].replace(/\D/g, "");
+    const altSenderDigits = String(msg.key.participantAlt || msg.key.remoteJidAlt || "").split(":")[0].split("@")[0].replace(/\D/g, "");
     const ownerDigits = (this.state.config.ownerNumber || "94740712934").replace(/\D/g, "");
-    const pairedDigits = (this.state.pairedNumber || "").replace(/\D/g, "");
+    const pairedDigits = (this.state.pairedNumber || ownPnMain || "").replace(/\D/g, "");
     const isOwner = Boolean(
       msg.key.fromMe ||
-      (ownerDigits.length >= 8 && senderDigits.includes(ownerDigits.slice(-9))) ||
-      (pairedDigits.length >= 8 && senderDigits.includes(pairedDigits.slice(-9))) ||
+      isSelfChatMain ||
+      (ownLidMain && (senderDigits === ownLidMain || altSenderDigits === ownLidMain)) ||
+      (ownerDigits.length >= 8 && (senderDigits.includes(ownerDigits.slice(-9)) || altSenderDigits.includes(ownerDigits.slice(-9)))) ||
+      (pairedDigits.length >= 8 && (senderDigits.includes(pairedDigits.slice(-9)) || altSenderDigits.includes(pairedDigits.slice(-9)))) ||
       (ownerDigits && sender.includes(ownerDigits))
     );
 
     const isPrivateMode = this.state.config.mode === "private";
 
+    // Non-blocking Presence & Ghost Mode controls
+    if (!msg.key.fromMe) {
+      if (this.state.config.ghostMode) {
+        void this.sock.sendPresenceUpdate("unavailable", jid).catch(() => {});
+      } else {
+        if (this.state.config.autoReadMessages) {
+          void this.sock.readMessages([msg.key]).catch(() => {});
+        }
+        if (this.state.config.autoTyping) {
+          void this.sock.sendPresenceUpdate("composing", jid).catch(() => {});
+        } else if (this.state.config.autoRecording) {
+          void this.sock.sendPresenceUpdate("recording", jid).catch(() => {});
+        }
+      }
+    }
+
     if (isGroup && this.state.config.antiLink && this.isProUnlocked() && !msg.key.fromMe) {
       const hasLink = /(https?:\/\/[^\s]+|chat\.whatsapp\.com\/[^\s]+|wa\.me\/[^\s]+|bit\.ly\/[^\s]+|t\.me\/[^\s]+)/gi.test(text);
       if (hasLink && !isOwner) {
         this.addLog("WARN", `[ANTI-LINK] Unauthorized link detected from ${sender.split("@")[0]} in ${jid}`);
+        if (msg.key?.id) this.botDeletedMessageIds.add(msg.key.id);
         try { await this.sock.sendMessage(jid, { delete: msg.key }); } catch {}
         try {
           await this.sock.sendMessage(jid, {
@@ -2180,6 +3265,50 @@ Type ".menu" to explore our services.
           this.addLog("INFO", `[ANTI-LINK] Kicked user ${sender.split("@")[0]} from group ${jid}`);
         } catch (kErr: any) {
           this.addLog("WARN", `[ANTI-LINK] Could not kick ${sender.split("@")[0]}: ${kErr?.message}`);
+        }
+        return;
+      }
+    }
+
+    // Group Anti-Bad Word Filter (MINI & PRO)
+    if (isGroup && this.state.config.antiBadWord && !msg.key.fromMe && !isOwner && text) {
+      if (containsBadWord(text)) {
+        if (msg.key?.id) this.botDeletedMessageIds.add(msg.key.id);
+        try { await this.sock.sendMessage(jid, { delete: msg.key }); } catch {}
+        const warnKey = `${jid}:${sender}`;
+        const warnings = (this.antiBadWordWarnings.get(warnKey) || 0) + 1;
+        this.antiBadWordWarnings.set(warnKey, warnings);
+        if (warnings >= 3) {
+          this.antiBadWordWarnings.delete(warnKey);
+          await this.sock.sendMessage(jid, {
+            text: `🚫 *ANTI-BAD WORD:* @${sender.split("@")[0]} reached 3/3 warnings and is being removed!`,
+            mentions: [sender],
+          }).catch(() => {});
+          try { await this.sock.groupParticipantsUpdate(jid, [sender], "remove"); } catch {}
+        } else {
+          await this.sock.sendMessage(jid, {
+            text: `⚠️ *ANTI-BAD WORD WARNING (${warnings}/3)*\n@${sender.split("@")[0]}, bad language is not allowed in this group.`,
+            mentions: [sender],
+          }).catch(() => {});
+        }
+        return;
+      }
+    }
+
+    // Group Anti-Spam Flood Protection (MINI & PRO)
+    if (isGroup && this.state.config.antiSpam && !msg.key.fromMe && !isOwner) {
+      const spamKey = `${jid}:${sender}`;
+      const spamCheck = checkSpamBurst(this.spamTracker, spamKey, 6, 5000);
+      if (spamCheck.isSpam) {
+        if (msg.key?.id) this.botDeletedMessageIds.add(msg.key.id);
+        try { await this.sock.sendMessage(jid, { delete: msg.key }); } catch {}
+        const lastWarn = this.spamWarnCooldown.get(spamKey) || 0;
+        if (Date.now() - lastWarn > 15000) {
+          this.spamWarnCooldown.set(spamKey, Date.now());
+          await this.sock.sendMessage(jid, {
+            text: `⚡ *ANTI-SPAM PROTECTION*\n@${sender.split("@")[0]}, please slow down! Rapid spamming is blocked.`,
+            mentions: [sender],
+          }).catch(() => {});
         }
         return;
       }
@@ -2222,7 +3351,9 @@ Type ".menu" to explore our services.
         lower === "qr" ||
         lower === "connect" ||
         lower.startsWith("song ") ||
+        lower.startsWith("ytmp3 ") ||
         lower.startsWith("video ") ||
+        lower.startsWith("ytmp4 ") ||
         lower.startsWith("yt ") ||
         lower.startsWith("ytv ") ||
         lower.startsWith("tiktok ") ||
@@ -2291,10 +3422,14 @@ Type ".menu" to explore our services.
             ".7": `${prefix}menu 7`,
             "8": `${prefix}menu 8`,
             ".8": `${prefix}menu 8`,
+            "9": `${prefix}menu 9`,
+            ".9": `${prefix}menu 9`,
+            "10": `${prefix}menu 10`,
+            ".10": `${prefix}menu 10`,
           };
           if (numMap[lower]) {
             text = numMap[lower];
-          } else if (["menu", "help", "ping", "alive", "owner", "settings", "quiz", "roll", "flip", "guess", "film", "filmdub", "movie", "mediafire", "mf", "cineru", "sinhalasub", "pair", "paircode", "qr", "connect"].includes(lower)) {
+          } else if (["menu", "commands", "wasimenu", "help", "ping", "speed", "alive", "info", "botinfo", "runtime", "uptime", "owner", "settings", "quiz", "roll", "flip", "guess", "film", "filmdub", "movie", "mediafire", "mf", "cineru", "sinhalasub", "pair", "paircode", "qr", "connect"].includes(lower)) {
             text = `${prefix}${lower}`;
           }
         }
@@ -2396,7 +3531,7 @@ Type ".menu" to explore our services.
         }
 
         if (shouldAIRespond) {
-          await this.sock.sendPresenceUpdate("composing", jid).catch(() => {});
+          void this.sock.sendPresenceUpdate("composing", jid).catch(() => {});
           const aiRes = await chatAsYashiHallsAI({
             userText: text,
             senderName,
@@ -2478,6 +3613,7 @@ Type ".menu" to explore our services.
     }
 
     if (!text.startsWith(prefix)) return;
+    const cmdStartMs = performance.now();
     this.syncWithAuthoritativeTier();
     const [cmdWithPrefix, ...argsList] = text.split(/\s+/);
     const command = cmdWithPrefix.slice(prefix.length).toLowerCase();
@@ -2570,16 +3706,100 @@ Type ".menu" to explore our services.
           await this.cmdFollowChannel(jid, msg, sender);
           break;
         case "menu":
+        case "commands":
+        case "wasimenu":
         case "start": {
           const modeArg = args.trim().toLowerCase();
-          if (modeArg === "text" || modeArg === "classic" || modeArg === "list" || modeArg === "old") {
+          if (modeArg === "button" || modeArg === "btn" || modeArg === "buttons") {
+            if (isOwner && !isGroup) this.updateConfig({ menuStyle: "button" });
+            this.classicMenuUsers.delete(jid);
+            this.uiMenuUsers.delete(jid);
+            this.buttonMenuUsers.add(jid);
+            await this.cmdMenu(jid, msg, "", isOwner, false);
+          } else if (modeArg === "text" || modeArg === "classic" || modeArg === "list" || modeArg === "old") {
+            if (isOwner && !isGroup) this.updateConfig({ menuStyle: "text" });
+            this.buttonMenuUsers.delete(jid);
+            this.uiMenuUsers.delete(jid);
             this.classicMenuUsers.add(jid);
             await this.cmdMenu(jid, msg, "", isOwner, true);
           } else if (modeArg === "ui" || modeArg === "html") {
+            if (isOwner && !isGroup) this.updateConfig({ menuStyle: "ui" });
             this.classicMenuUsers.delete(jid);
+            this.buttonMenuUsers.delete(jid);
+            this.uiMenuUsers.add(jid);
             await this.cmdMenu(jid, msg, "", isOwner, false);
+          } else if (modeArg.startsWith("mode ")) {
+            const targetGlobal = modeArg.replace(/^mode\s+/, "").trim();
+            if (!isOwner) {
+              await this.reply(jid, msg, `❌ Global Menu Mode වෙනස් කළ හැක්කේ Bot Owner හට පමණි.\n💡 ඔබගේ Chat එක සඳහා *${prefix}btn on*, *${prefix}ui on*, හෝ *${prefix}ui off* භාවිත කරන්න.`);
+            } else if (targetGlobal === "button" || targetGlobal === "btn" || targetGlobal === "buttons") {
+              this.updateConfig({ menuStyle: "button" });
+              this.classicMenuUsers.delete(jid);
+              this.uiMenuUsers.delete(jid);
+              this.buttonMenuUsers.add(jid);
+              await this.cmdMenu(jid, msg, "", isOwner, false);
+            } else if (targetGlobal === "text" || targetGlobal === "classic") {
+              this.updateConfig({ menuStyle: "text" });
+              this.buttonMenuUsers.delete(jid);
+              this.uiMenuUsers.delete(jid);
+              this.classicMenuUsers.add(jid);
+              await this.cmdMenu(jid, msg, "", isOwner, true);
+            } else if (targetGlobal === "ui" || targetGlobal === "html") {
+              this.updateConfig({ menuStyle: "ui" });
+              this.buttonMenuUsers.delete(jid);
+              this.classicMenuUsers.delete(jid);
+              this.uiMenuUsers.add(jid);
+              await this.cmdMenu(jid, msg, "", isOwner, false);
+            } else {
+              await this.reply(jid, msg, `ℹ️ Usage: *${prefix}menu mode ui* | *${prefix}menu mode button* | *${prefix}menu mode text*`);
+            }
           } else {
             await this.cmdMenu(jid, msg, args, isOwner);
+          }
+          break;
+        }
+        case "buttonmenu":
+        case "btnmenu": {
+          if (isOwner && !isGroup) this.updateConfig({ menuStyle: "button" });
+          this.classicMenuUsers.delete(jid);
+          this.uiMenuUsers.delete(jid);
+          this.buttonMenuUsers.add(jid);
+          const btnSub = args.trim().toLowerCase();
+          await this.cmdMenu(jid, msg, btnSub === "on" || btnSub === "off" ? "" : args, isOwner, false);
+          break;
+        }
+        case "button":
+        case "btn":
+        case "buttons": {
+          const btnArg = args.trim().toLowerCase();
+          if (btnArg === "on" || btnArg === "enable") {
+            if (isOwner && !isGroup) this.updateConfig({ menuStyle: "button" });
+            this.classicMenuUsers.delete(jid);
+            this.uiMenuUsers.delete(jid);
+            this.buttonMenuUsers.add(jid);
+            await this.sendButtonSystemConfirmation(jid, msg, true, isOwner, isOwner && !isGroup);
+          } else if (btnArg === "global" || btnArg === "all") {
+            if (!isOwner) {
+              await this.reply(jid, msg, `❌ Global Button Mode වෙනස් කළ හැක්කේ Bot Owner හට පමණි.`);
+            } else {
+              this.updateConfig({ menuStyle: "button" });
+              this.classicMenuUsers.delete(jid);
+              this.uiMenuUsers.delete(jid);
+              this.buttonMenuUsers.add(jid);
+              await this.sendButtonSystemConfirmation(jid, msg, true, isOwner, true);
+            }
+          } else if (btnArg === "off" || btnArg === "disable") {
+            if (isOwner && !isGroup) this.updateConfig({ menuStyle: "ui" });
+            this.buttonMenuUsers.delete(jid);
+            this.classicMenuUsers.delete(jid);
+            this.uiMenuUsers.add(jid);
+            await this.reply(
+              jid,
+              msg,
+              `✅ *Button Menu Mode Disabled for this chat!*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nදැන් නැවත Smart Auto UI / Default Menu Mode ක්‍රියාත්මක වේ.\n🔘 නැවත Button Mode සඳහා *${prefix}btn on* යවන්න.`
+            );
+          } else {
+            await this.sendButtonSystemStatusCard(jid, msg, isOwner);
           }
           break;
         }
@@ -2588,37 +3808,73 @@ Type ".menu" to explore our services.
         case "listmenu":
         case "oldmenu":
         case "imgmenu":
+          if (isOwner && !isGroup) this.updateConfig({ menuStyle: "text" });
+          this.buttonMenuUsers.delete(jid);
+          this.uiMenuUsers.delete(jid);
           this.classicMenuUsers.add(jid);
           await this.cmdMenu(jid, msg, args, isOwner, true);
           break;
         case "uimenu":
         case "htmlmenu":
+          if (isOwner && !isGroup) this.updateConfig({ menuStyle: "ui" });
           this.classicMenuUsers.delete(jid);
+          this.buttonMenuUsers.delete(jid);
+          this.uiMenuUsers.add(jid);
           await this.cmdMenu(jid, msg, args, isOwner, false);
           break;
         case "ui": {
           const uiArg = args.trim().toLowerCase();
           if (uiArg === "off" || uiArg === "classic" || uiArg === "text") {
+            if (isOwner && !isGroup) this.updateConfig({ menuStyle: "text" });
+            this.buttonMenuUsers.delete(jid);
+            this.uiMenuUsers.delete(jid);
             this.classicMenuUsers.add(jid);
             await this.reply(
               jid,
               msg,
-              `✅ *Classic Text Menu Mode Enabled!*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nමින් පසු ඔබට UI Card වෙනුවට සෑම විටම *Clean Text Menu* එක ලැබේ.\n(නැවත UI Menu වෙත යාමට *${prefix}ui on* යවන්න)`
+              `✅ *Classic Text Menu Mode Enabled!*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nමින් පසු ඔබට UI Card වෙනුවට සෑම විටම *Clean Text Menu* එක ලැබේ.\n(නැවත UI Menu වෙත යාමට *${prefix}ui on* හෝ Button Menu සඳහා *${prefix}btn on* යවන්න)`
             );
-          } else if (uiArg === "on" || uiArg === "auto") {
+          } else if (uiArg === "button" || uiArg === "btn" || uiArg === "buttons") {
+            if (isOwner && !isGroup) this.updateConfig({ menuStyle: "button" });
             this.classicMenuUsers.delete(jid);
+            this.uiMenuUsers.delete(jid);
+            this.buttonMenuUsers.add(jid);
+            await this.sendButtonSystemConfirmation(jid, msg, true, isOwner, isOwner && !isGroup);
+          } else if (uiArg === "on" || uiArg === "auto") {
+            if (isOwner && !isGroup) this.updateConfig({ menuStyle: "ui" });
+            this.classicMenuUsers.delete(jid);
+            this.buttonMenuUsers.delete(jid);
+            this.uiMenuUsers.add(jid);
             await this.reply(
               jid,
               msg,
-              `✅ *Smart Auto UI Menu Mode Enabled!*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nAndroid උපාංග සඳහා Interactive UI Menu එකත්, iOS / PC උපාංග සඳහා Classic Text Menu එකත් ස්වයංක්‍රීයව ලැබේ.`
+              `✅ *Smart Auto UI Menu Mode Enabled!*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nAndroid උපාංග සඳහා Interactive UI Menu එකත්, iOS / PC උපාංග සඳහා Classic Text Menu එකත් ස්වයංක්‍රීයව ලැබේ.\n🔘 වෙනම Button System එක සඳහා *${prefix}btn on* යවන්න.`
             );
           } else {
             await this.reply(
               jid,
               msg,
-              `ℹ️ *Menu Display Options:*\n• *${prefix}ui off* — Clean Text Menu සක්‍රිය කිරීම\n• *${prefix}ui on* — Smart Auto UI Menu සක්‍රිය කිරීම\n• *${prefix}textmenu* — Classic Text Menu එක ක්ෂණිකව බැලීම`
+              `ℹ️ *Menu Display Options:*\n• *${prefix}ui on* — Smart Auto UI Menu සක්‍රිය කිරීම\n• *${prefix}btn on* — වෙනම Interactive Button System සක්‍රිය කිරීම\n• *${prefix}ui off* — Clean Text Menu සක්‍රිය කිරීම\n• *${prefix}textmenu* — Classic Text Menu එක ක්ෂණිකව බැලීම`
             );
           }
+          break;
+        }
+        case "dltext":
+        case "downloadtext": {
+          const dlArg = args.trim().toLowerCase();
+          if (!isOwner) {
+            await this.reply(jid, msg, `ℹ️ *Download Text Status:* ${this.state.config.downloadTextEnabled !== false ? "🟢 ENABLED" : "🔴 DISABLED"}\n_(Owner only can change global setting)_`);
+            break;
+          }
+          let nextVal = this.state.config.downloadTextEnabled === false;
+          if (dlArg === "on" || dlArg === "true" || dlArg === "enable") nextVal = true;
+          else if (dlArg === "off" || dlArg === "false" || dlArg === "disable") nextVal = false;
+          this.updateConfig({ downloadTextEnabled: nextVal });
+          await this.reply(
+            jid,
+            msg,
+            `📝 *DOWNLOAD TEXT STATUS & CAPTIONS:* ${nextVal ? "🟢 ENABLED" : "🔴 DISABLED"}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${nextVal ? "සෑම Download එකකදීම (Song, Video, Movie, TikTok, FB, MediaFire, APK) Text Status හා විස්තර පණිවිඩයක් ලැබෙනු ඇත." : "UI Mode හිදී අමතර Text Status පණිවිඩ අක්‍රීය කෙරේ (Button/Text modes හිදී Text සැමවිටම ක්‍රියාත්මකයි)."}`
+          );
           break;
         }
         case "purplecard":
@@ -2639,10 +3895,25 @@ Type ".menu" to explore our services.
         case "catmenu2":
         case "catmenu_2":
         case "cat2":
+          await this.cmdMenu(jid, msg, "2");
+          break;
         case "download":
         case "downloads":
         case "dl":
-          await this.cmdMenu(jid, msg, "2");
+          await this.cmdMenu(jid, msg, "dl");
+          break;
+        case "logo":
+        case "logos":
+        case "logomenu":
+          await this.cmdMenu(jid, msg, "logo");
+          break;
+        case "main":
+        case "mainmenu":
+          await this.cmdMenu(jid, msg, "main");
+          break;
+        case "media":
+        case "mediamenu":
+          await this.cmdMenu(jid, msg, "media");
           break;
         case "catmenu3":
         case "catmenu_3":
@@ -2657,11 +3928,13 @@ Type ".menu" to explore our services.
         case "catmenu5":
         case "catmenu_5":
         case "cat5":
+          await this.cmdMenu(jid, msg, "5");
+          break;
         case "groupmanage":
         case "admin":
         case "adminmenu":
         case "groupadmin":
-          await this.cmdMenu(jid, msg, "5");
+          await this.cmdMenu(jid, msg, "group");
           break;
         case "catmenu6":
         case "catmenu_6":
@@ -2676,26 +3949,32 @@ Type ".menu" to explore our services.
         case "catmenu8":
         case "catmenu_8":
         case "cat8":
+          await this.cmdMenu(jid, msg, "8");
+          break;
         case "daily":
         case "utility":
         case "utilities":
         case "math":
         case "mathdev":
-          await this.cmdMenu(jid, msg, "8");
+          await this.cmdMenu(jid, msg, "util");
           break;
         case "catmenu9":
         case "catmenu_9":
         case "cat9":
+          await this.cmdMenu(jid, msg, "9");
+          break;
         case "music":
         case "songmenu":
-          await this.cmdMenu(jid, msg, "9");
+          await this.cmdMenu(jid, msg, "music");
           break;
         case "catmenu10":
         case "catmenu_10":
         case "cat10":
+          await this.cmdMenu(jid, msg, "10");
+          break;
         case "aiimage":
         case "aimenu":
-          await this.cmdMenu(jid, msg, "10");
+          await this.cmdMenu(jid, msg, "ai");
           break;
         case "catmenu11":
         case "catmenu_11":
@@ -2710,7 +3989,7 @@ Type ".menu" to explore our services.
         case "texttools":
         case "other":
         case "othercmds":
-          await this.cmdMenu(jid, msg, "12");
+          await this.cmdMenu(jid, msg, "tools");
           break;
         case "catmenu13":
         case "catmenu_13":
@@ -2757,6 +4036,7 @@ Type ".menu" to explore our services.
           await this.cmdPair(jid, msg, args, sender, isGroup);
           break;
         case "ping":
+        case "speed":
           await this.cmdPing(jid, msg);
           break;
         case "owner":
@@ -2806,6 +4086,7 @@ Type ".menu" to explore our services.
           await this.cmdSubtitle(jid, msg, args);
           break;
         case "song":
+        case "ytmp3":
         case "mp3":
           await this.cmdSong(jid, msg, args);
           break;
@@ -2852,6 +4133,7 @@ Type ".menu" to explore our services.
           await this.cmdImage(jid, msg, args);
           break;
         case "sticker":
+        case "psticker":
         case "stiker":
         case "stick":
         case "s":
@@ -2867,7 +4149,7 @@ Type ".menu" to explore our services.
         case "ask":
         case "gemini":
           if (!args || !args.trim()) {
-            await this.cmdMenu(jid, msg, "4");
+            await this.cmdMenu(jid, msg, "ai");
           } else {
             await this.cmdAi(jid, msg, args);
           }
@@ -2877,7 +4159,7 @@ Type ".menu" to explore our services.
           if (isGroup && (args === "info" || args === "details")) {
             await this.cmdGroupInfo(jid, msg, isGroup);
           } else {
-            await this.cmdMenu(jid, msg, "5");
+            await this.cmdMenu(jid, msg, "group");
           }
           break;
         case "admins":
@@ -2988,10 +4270,6 @@ Type ".menu" to explore our services.
           await this.cmdProAntiLink(jid, msg, isOwner, isGroup, args);
           break;
         case "antispam":
-          if (!this.isProUnlocked()) {
-            await this.sendProRequiredReply(jid, msg, command);
-            break;
-          }
           await this.cmdProAntiSpam(jid, msg, isOwner, args);
           break;
         case "autowelcome":
@@ -3151,6 +4429,7 @@ Type ".menu" to explore our services.
           await this.cmdProAudio(jid, msg, args);
           break;
         case "ytsearch":
+        case "yts":
           if (!this.isProUnlocked()) {
             await this.sendProRequiredReply(jid, msg, command);
             break;
@@ -3268,37 +4547,177 @@ Type ".menu" to explore our services.
         case "statusview":
         case "autoread": {
           if (!isOwner) {
-            await this.reply(jid, msg, `❌ *අවසර නැත (Access Denied):* මෙම විධානය භාවිත කළ හැක්කේ Bot Owner හට පමණි.`);
+            await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can change this setting.`);
             break;
           }
-          const current = this.state.config.autoReadStatus;
-          const updated = this.updateConfig({ autoReadStatus: !current });
+          const arg = args.toLowerCase().trim();
+          const next = arg === "on" || arg === "true" ? true : arg === "off" || arg === "false" ? false : !this.state.config.autoReadStatus;
+          const updated = this.updateConfig({ autoReadStatus: next });
           await this.reply(jid, msg, `👁️ *Auto-Read Status:* ${updated.autoReadStatus ? "ENABLED 🟢" : "DISABLED 🔴"}`);
           break;
         }
         case "statussave":
         case "save": {
-          const quoted = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
-          if (!quoted) {
-            await this.reply(jid, msg, `💡 Reply to any status message, photo, or audio with *${prefix}save* or *${prefix}statussave* to save it to this chat!`);
-            break;
-          }
-          try {
-            await this.reply(jid, msg, `📥 *Status / Message Saved!* ✨`);
-          } catch {
-            await this.reply(jid, msg, `⚠️ Could not save media.`);
-          }
+          await this.handleSaveStatus(jid, msg);
           break;
         }
-        case "statusreact":
+        case "statusreact": {
+          if (!isOwner) {
+            await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can change this setting.`);
+            break;
+          }
+          const arg = args.toLowerCase().trim();
+          const next = arg === "on" || arg === "true" ? true : arg === "off" || arg === "false" ? false : !this.state.config.autoStatusReact;
+          const updated = this.updateConfig({ autoStatusReact: next });
+          await this.reply(jid, msg, `💖 *Auto Status React:* ${updated.autoStatusReact ? "ENABLED 🟢" : "DISABLED 🔴"}`);
+          break;
+        }
         case "autoreact": {
           if (!isOwner) {
-            await this.reply(jid, msg, `❌ *අවසර නැත (Access Denied):* මෙම විධානය භාවිත කළ හැක්කේ Bot Owner හට පමණි.`);
+            await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can change this setting.`);
             break;
           }
           const current = this.state.config.channelAutoReact;
           const updated = this.updateConfig({ channelAutoReact: !current });
-          await this.reply(jid, msg, `❤️ *Auto Reaction:* ${updated.channelAutoReact ? "ENABLED 🟢" : "DISABLED 🔴"}`);
+          await this.reply(jid, msg, `❤️ *Channel Auto Reaction:* ${updated.channelAutoReact ? "ENABLED 🟢" : "DISABLED 🔴"}`);
+          break;
+        }
+        case "vv":
+        case "vo":
+        case "viewonce":
+        case "antiviewonce": {
+          const arg = args.toLowerCase().trim();
+          if (arg === "on" || arg === "off" || arg === "auto" || arg === "auto off" || arg === "auto on") {
+            if (!isOwner) {
+              await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can change Anti View-Once settings.`);
+              break;
+            }
+            if (arg === "auto" || arg === "auto on") {
+              this.updateConfig({ antiViewOnceEnabled: true, autoCaptureViewOnce: true });
+              await this.reply(jid, msg, `🔓 *Auto Capture View-Once:* 🟢 ENABLED\nAll incoming View-Once media will be saved automatically to ${this.state.config.antiDeleteTarget === "chat" ? "Same Chat" : "Owner Inbox"}.`);
+            } else if (arg === "auto off") {
+              this.updateConfig({ autoCaptureViewOnce: false });
+              await this.reply(jid, msg, `🔓 *Auto Capture View-Once:* 🔴 DISABLED`);
+            } else {
+              const next = arg === "on";
+              this.updateConfig({ antiViewOnceEnabled: next });
+              await this.reply(jid, msg, `🔓 *Anti View-Once:* ${next ? "🟢 ENABLED" : "🔴 DISABLED"}`);
+            }
+            break;
+          }
+          await this.handleAntiViewOnce(jid, msg, "manual", arg === "owner");
+          break;
+        }
+        case "antiedit": {
+          if (!isOwner) {
+            await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can configure Anti-Edit.`);
+            break;
+          }
+          const arg = args.toLowerCase().trim();
+          if (arg === "owner" || arg === "chat") {
+            this.updateConfig({ antiEditEnabled: true, antiDeleteTarget: arg });
+            await this.reply(jid, msg, `✏️ *Anti-Edit:* 🟢 ON\n📩 *Target:* ${arg === "chat" ? "Same Chat" : "Owner Inbox"}`);
+          } else {
+            const next = arg === "on" || arg === "true" ? true : arg === "off" || arg === "false" ? false : !this.state.config.antiEditEnabled;
+            this.updateConfig({ antiEditEnabled: next });
+            await this.reply(jid, msg, `✏️ *Anti-Edit Detection:* ${next ? "🟢 ENABLED" : "🔴 DISABLED"}\nUse *${prefix}antiedit owner|chat* to choose delivery target.`);
+          }
+          break;
+        }
+        case "antibadword": {
+          if (!isOwner) {
+            await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can configure Anti-Bad Word.`);
+            break;
+          }
+          const arg = args.toLowerCase().trim();
+          const next = arg === "on" || arg === "true" ? true : arg === "off" || arg === "false" ? false : !this.state.config.antiBadWord;
+          this.updateConfig({ antiBadWord: next });
+          await this.reply(jid, msg, `🛡️ *Anti-Bad Word Filter:* ${next ? "🟢 ENABLED (3-Strike Kick)" : "🔴 DISABLED"}`);
+          break;
+        }
+        case "antifake": {
+          if (!isOwner) {
+            await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can configure Anti-Fake.`);
+            break;
+          }
+          const arg = args.toLowerCase().trim();
+          if (arg.startsWith("codes")) {
+            const rawCodes = arg.replace(/^codes\s*/i, "");
+            const clean = rawCodes.split(",").map((c) => c.replace(/\D/g, "")).filter(Boolean).join(",") || "94";
+            this.updateConfig({ antiFakeAllowedCodes: clean });
+            await this.reply(jid, msg, `🌍 *Anti-Fake Allowed Codes:* ${clean}`);
+          } else {
+            const next = arg === "on" || arg === "true" ? true : arg === "off" || arg === "false" ? false : !this.state.config.antiFake;
+            this.updateConfig({ antiFake: next });
+            await this.reply(jid, msg, `🚫 *Anti-Fake Number Guard:* ${next ? `🟢 ENABLED (Allowed: ${this.state.config.antiFakeAllowedCodes || "94"})` : "🔴 DISABLED"}\nChange codes: *${prefix}antifake codes 94,44*`);
+          }
+          break;
+        }
+        case "anticall": {
+          if (!isOwner) {
+            await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can configure Anti-Call.`);
+            break;
+          }
+          const arg = args.toLowerCase().trim();
+          if (arg === "block") {
+            this.updateConfig({ callDetectorEnabled: true, autoBlockRepeatCallers: true });
+            await this.reply(jid, msg, `📵 *Anti-Call:* 🟢 REJECT + AUTO-BLOCK (2nd+ call)`);
+          } else if (arg === "reject" || arg === "on") {
+            this.updateConfig({ callDetectorEnabled: true, autoBlockRepeatCallers: false });
+            await this.reply(jid, msg, `📵 *Anti-Call:* 🟢 REJECT ONLY`);
+          } else if (arg === "off") {
+            this.updateConfig({ callDetectorEnabled: false, autoBlockRepeatCallers: false });
+            await this.reply(jid, msg, `📵 *Anti-Call:* 🔴 DISABLED`);
+          } else {
+            await this.reply(jid, msg, `📵 *Anti-Call Usage:* *${prefix}anticall block | reject | off*`);
+          }
+          break;
+        }
+        case "autotyping": {
+          if (!isOwner) {
+            await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can toggle Auto-Typing.`);
+            break;
+          }
+          const arg = args.toLowerCase().trim();
+          const next = arg === "on" || arg === "true" ? true : arg === "off" || arg === "false" ? false : !this.state.config.autoTyping;
+          this.updateConfig({ autoTyping: next, ...(next ? { autoRecording: false } : {}) });
+          await this.reply(jid, msg, `⌨️ *Auto-Typing Presence:* ${next ? "🟢 ENABLED" : "🔴 DISABLED"}`);
+          break;
+        }
+        case "alwaysonline": {
+          if (!isOwner) {
+            await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can toggle Always-Online.`);
+            break;
+          }
+          const arg = args.toLowerCase().trim();
+          const next = arg === "on" || arg === "true" ? true : arg === "off" || arg === "false" ? false : !this.state.config.alwaysOnline;
+          this.updateConfig({ alwaysOnline: next, ...(next ? { ghostMode: false } : {}) });
+          if (this.sock) void this.sock.sendPresenceUpdate(next ? "available" : "unavailable").catch(() => {});
+          await this.reply(jid, msg, `🟢 *Always Online:* ${next ? "ENABLED" : "DISABLED"}`);
+          break;
+        }
+        case "ghost":
+        case "ghostmode": {
+          if (!isOwner) {
+            await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can toggle Ghost Mode.`);
+            break;
+          }
+          const arg = args.toLowerCase().trim();
+          const next = arg === "on" || arg === "true" ? true : arg === "off" || arg === "false" ? false : !this.state.config.ghostMode;
+          this.updateConfig({ ghostMode: next, ...(next ? { alwaysOnline: false } : {}) });
+          if (this.sock) void this.sock.sendPresenceUpdate(next ? "unavailable" : "available").catch(() => {});
+          await this.reply(jid, msg, `👻 *Ghost Mode (Stealth):* ${next ? "🟢 ENABLED (Blue ticks & presence hidden)" : "🔴 DISABLED"}`);
+          break;
+        }
+        case "autoreadmsg": {
+          if (!isOwner) {
+            await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can toggle Auto-Read Messages.`);
+            break;
+          }
+          const arg = args.toLowerCase().trim();
+          const next = arg === "on" || arg === "true" ? true : arg === "off" || arg === "false" ? false : !this.state.config.autoReadMessages;
+          this.updateConfig({ autoReadMessages: next });
+          await this.reply(jid, msg, `✔️✔️ *Auto-Read Messages (Blue Ticks):* ${next ? "🟢 ENABLED" : "🔴 DISABLED"}`);
           break;
         }
         case "setdp": {
@@ -3365,15 +4784,58 @@ Type ".menu" to explore our services.
           }
           break;
         }
-case"alive":{const aliveText=`🟢 *${this.state.config.botName||"YASHI HALLS"} IS FULLY ALIVE!* ⚡\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n📶 *Latency:* 0Ms (Ultra Fast)\n⏱️ *Uptime:* ${this.formatUptime()}\n👑 *Plan:* ${this.state.config.plan.toUpperCase()}\n🛡️ *Prefix:* \`${prefix}\`\n☁️ *Engine:* 24/7 Always-On Cloud\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n📢 *Official Channel:* ${WHATSAPP_CHANNEL_URL}\n_Type *${prefix}menu* for the complete command directory._`;await this.reply(jid,msg,aliveText);break}
-case"uptime":{await this.reply(jid,msg,`⏱️ *YASHI HALLS LIVE UPTIME:* ${this.formatUptime()} (24/7 Active)`);break}
-case"botinfo":{const infoText=`🤖 *${this.state.config.botName||"YASHI HALLS"} SYSTEM INFO*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n👑 *Bot Name:* ${this.state.config.botName}\n⚡ *Engine:* Baileys v7.0.0-rc14 (Multi-Device)\n📶 *Speed:* 0Ms Super-Fast Fast-Path\n🛡️ *Tier:* ${this.state.config.plan.toUpperCase()} PASS\n📱 *Paired Device:* +${this.state.pairedNumber||"Active"}\n⏱️ *Uptime:* ${this.formatUptime()}\n🌐 *Cloud Server:* Google Cloud / Asia Cluster\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_POWERED BY YASHI HALLS_ ⚡`;await this.reply(jid,msg,infoText);break}
+case"alive":{
+  const aliveBotName=(this.state.config.botName||"YASHI HALLS").toUpperCase();
+  const aliveText=`╭━━━『 ${aliveBotName} V7 』━━━╮\n│\n│ ◈ Status: 🟢 24/7 ONLINE\n│ ◈ Version: 7.2.0 (MINI BOT)\n│ ◈ Speed: ⚡ 0ms Ultra Fast\n│ ◈ Uptime: ⏱️ ${this.formatUptime()}\n│ ◈ Plan: 💎 ${this.state.config.plan.toUpperCase()}\n│ ◈ Prefix: ${prefix}\n│\n╰━━━━━━━━━━━━━━━━━━╯\n\n📢 *Channel:* ${WHATSAPP_CHANNEL_URL}\n© ${aliveBotName} • MINI BOT`;
+  if(this.isButtonMenuMode(msg,jid)&&this.sock){
+    try{await sendButtons(this.sock,jid,{title:`🟢 ${aliveBotName} • ALIVE`,text:aliveText,footer:`© ${aliveBotName} • MINI BOT`,buttons:[{buttonId:`${prefix}menu`,buttonText:{displayText:"📋 Open Menu"}},{buttonId:`${prefix}ping`,buttonText:{displayText:"⚡ Check Speed"}},{buttonId:`${prefix}info`,buttonText:{displayText:"ℹ️ Bot Info"}}]},{quoted:msg});break}catch{}
+  }
+  await this.reply(jid,msg,aliveText);break
+}
+case"uptime":
+case"runtime":{await this.reply(jid,msg,`╭━━━『 RUNTIME 』━━━╮\n│\n│ ◈ Bot: ${this.state.config.botName||"YASHI HALLS"}\n│ ◈ Uptime: ⏱️ ${this.formatUptime()}\n│ ◈ Status: 🟢 24/7 Active\n│\n╰━━━━━━━━━━━━━━━━━━╯\n© ${(this.state.config.botName||"YASHI HALLS").toUpperCase()} • MINI BOT`);break}
+case"info":
+case"botinfo":{
+  const infoBotName=(this.state.config.botName||"YASHI HALLS").toUpperCase();
+  const infoText=`╭━━━『 ${infoBotName} INFO 』━━━╮\n│\n│ ◈ Bot: ${this.state.config.botName||"YASHI HALLS"}\n│ ◈ Version: 7.2.0 (MINI BOT)\n│ ◈ Owner: ${this.state.config.ownerNumber||OWNER_HOTLINE}\n│ ◈ Prefix: ${prefix}\n│ ◈ Mode: ${(this.state.config.mode||"public").toUpperCase()}\n│ ◈ Plan: ${this.state.config.plan.toUpperCase()}\n│ ◈ Device: +${this.state.pairedNumber||"Active"}\n│ ◈ Uptime: ${this.formatUptime()}\n│ ◈ Engine: Baileys Multi-Device\n│\n╰━━━━━━━━━━━━━━━━━━╯\n© ${infoBotName} • MINI BOT`;
+  if(this.isButtonMenuMode(msg,jid)&&this.sock){
+    try{await sendButtons(this.sock,jid,{title:`ℹ️ ${infoBotName} • BOT INFO`,text:infoText,footer:`© ${infoBotName} • MINI BOT`,buttons:[{buttonId:`${prefix}menu`,buttonText:{displayText:"📋 Open Menu"}},{buttonId:`${prefix}ping`,buttonText:{displayText:"⚡ Check Speed"}},{buttonId:`${prefix}owner`,buttonText:{displayText:"👑 Owner"}}]},{quoted:msg});break}catch{}
+  }
+  await this.reply(jid,msg,infoText);break
+}
 case"setgroupname":{await this.cmdGroupSetName(jid,msg,isGroup,args);break}
 case"weather":{const query=args.trim()||"Colombo, Sri Lanka";await this.reply(jid,msg,`🌤️ _Fetching real-time weather conditions for "${query}"..._`);const res=await askGemini(`Give accurate real-time weather summary for "${query}": temperature in Celsius, conditions, humidity, and advice in Sinhala & English.`);await this.reply(jid,msg,`🌤️ *WEATHER REPORT: ${query.toUpperCase()}*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${res.text}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_Powered by YASHI HALLS Weather Engine_`);break}
 case"time":case"date":{const now=new Date();const slTime=now.toLocaleTimeString("en-US",{timeZone:"Asia/Colombo",hour12:true});const slDate=now.toLocaleDateString("en-US",{timeZone:"Asia/Colombo",weekday:'long',year:'numeric',month:'long',day:'numeric'});await this.reply(jid,msg,`⏰ *TIME & DATE REPORT*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🕐 *Time:* ${slTime}\n📅 *Date:* ${slDate}\n🌐 *Timezone:* Asia/Colombo (Sri Lanka UTC+5:30)\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_POWERED BY YASHI HALLS_ ⚡`);break}
 case"afk":{await this.reply(jid,msg,`💤 *AFK STATUS SET!* 🌙\n${args?`Reason: "${args}"`:"Owner is currently Away From Keyboard."}\nMessages will be attended to upon return.`);break}
-case"autorecord":{await this.sock?.sendPresenceUpdate("recording",jid).catch(()=>{});await this.reply(jid,msg,`🎙️ *Voice Recording Presence Activated!*`);break}
-case"antidelete":{await this.reply(jid,msg,`🛡️ *ANTI-DELETE SHIELD IS ACTIVE!* 🟢\nDeleted WhatsApp messages are monitored & logged.`);break}case "guess": {
+case "autorecord": {
+  if (!isOwner) {
+    await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can toggle Auto-Recording.`);
+    break;
+  }
+  const arg = args.toLowerCase().trim();
+  const next = arg === "on" || arg === "true" ? true : arg === "off" || arg === "false" ? false : !this.state.config.autoRecording;
+  this.updateConfig({ autoRecording: next, ...(next ? { autoTyping: false } : {}) });
+  if (next && !this.state.config.ghostMode) await this.sock?.sendPresenceUpdate("recording", jid).catch(() => {});
+  await this.reply(jid, msg, `🎙️ *Auto-Recording Presence:* ${next ? "🟢 ENABLED" : "🔴 DISABLED"}`);
+  break;
+}
+case "antidelete": {
+  if (!isOwner) {
+    await this.reply(jid, msg, `❌ *Access Denied:* Only the bot owner can configure Anti-Delete.`);
+    break;
+  }
+  const arg = args.toLowerCase().trim();
+  if (arg === "owner" || arg === "chat") {
+    this.updateConfig({ antiDeleteEnabled: true, antiDeleteTarget: arg });
+    await this.reply(jid, msg, `🚨 *Anti-Delete:* 🟢 ENABLED\n📩 *Target:* ${arg === "chat" ? "Same Chat" : "Owner Inbox"}`);
+  } else {
+    const next = arg === "on" || arg === "true" ? true : arg === "off" || arg === "false" ? false : !this.state.config.antiDeleteEnabled;
+    this.updateConfig({ antiDeleteEnabled: next });
+    await this.reply(jid, msg, `🚨 *Anti-Delete Recovery:* ${next ? "🟢 ENABLED" : "🔴 DISABLED"}\n📩 *Target:* ${this.state.config.antiDeleteTarget === "chat" ? "Same Chat" : "Owner Inbox"}\nSwitch target: *${prefix}antidelete owner|chat*`);
+  }
+  break;
+}
+case "guess": {
   const secret = Math.floor(Math.random() * 100) + 1;
   const userGuess = parseInt(args.trim());
   if (isNaN(userGuess)) {
@@ -3461,19 +4923,7 @@ case "setstatus": {
   }
   break;
 }
-case "statusview": {
-  await this.reply(jid, msg, `👁️ *WHATSAPP STATUS VIEWER:* ${this.state.config.autoReadStatus ? "🟢 ACTIVE (Auto-Read ON)" : "🔴 INACTIVE"}\nToggle with *${prefix}autoread on/off*`);
-  break;
-}
-case "statussave":
-case "save": {
-  await this.reply(jid, msg, `💾 *STATUS / MEDIA SAVER:*\nReply to any viewed status update or photo with *${prefix}save* to download it to chat! 📥`);
-  break;
-}
-case "statusreact": {
-  await this.reply(jid, msg, `💖 *AUTO STATUS REACT:*\nConfigured to react with emojis: ❤️, 🔥, ⚡, 👍, 🌟\nToggle channel reacts with *${prefix}channelreact on/off*`);
-  break;
-}
+// Duplicate statusview/statussave/statusreact stubs removed — handled above with real logic
 case "setname": {
   if (!isOwner) {
     await this.reply(jid, msg, `❌ *Access Denied:* Only bot owner can change bot name.`);
@@ -3502,25 +4952,9 @@ case "setbio": {
   }
   break;
 }
-case "autoread": {
-  if (!isOwner) {
-    await this.reply(jid, msg, `❌ *Access Denied:* Only bot owner can change this setting.`);
-    break;
-  }
-  const val = args.toLowerCase().trim();
-  if (val === "on" || val === "true") {
-    this.state.config.autoReadStatus = true;
-  } else if (val === "off" || val === "false") {
-    this.state.config.autoReadStatus = false;
-  } else {
-    this.state.config.autoReadStatus = !this.state.config.autoReadStatus;
-  }
-  this.saveConfig();
-  await this.reply(jid, msg, `👁️ *Auto Status Read is now:* ${this.state.config.autoReadStatus ? "🟢 ON" : "🔴 OFF"}`);
-  break;
-}
+// Duplicate autoread stub removed — handled above
 default:await this.reply(jid,msg,`\u2753 Unknown command: *${prefix}${command}*
-Type *${prefix}menu* to see all commands for your ${this.state.config.plan.toUpperCase()} plan.`);break}}catch(err){this.addLog("ERROR",`Error executing command '${command}': ${err?.message||err}`);await this.reply(jid,msg,`\u26A0\uFE0F An error occurred while executing *${prefix}${command}*: ${err?.message||"Internal error"}`)}}async reply(jid: string, quotedMsg: any, text: string) {
+Type *${prefix}menu* to see all commands for your ${this.state.config.plan.toUpperCase()} plan.`);break}}catch(err){this.addLog("ERROR",`Error executing command '${command}': ${err?.message||err}`);await this.reply(jid,msg,`\u26A0\uFE0F An error occurred while executing *${prefix}${command}*: ${err?.message||"Internal error"}`)}finally{this.state.lastPingMs=Math.max(1,Math.round(performance.now()-cmdStartMs))}}async reply(jid: string, quotedMsg: any, text: string) {
   if (!this.sock) {
     this.addLog("WARN", `Cannot reply to ${jid}: socket is not initialized.`);
     return;
@@ -3536,7 +4970,46 @@ Type *${prefix}menu* to see all commands for your ${this.state.config.plan.toUpp
       this.addLog("ERROR", `Failed to deliver reply to ${jid}: ${err2?.message || err2}`);
     }
   }
-}async sendAudio(jid,quotedMsg,audioPayload,fileName,title,thumbnailUrl,sourceUrl){if(!this.sock)return false;try{const audioContent=Buffer.isBuffer(audioPayload)?audioPayload:(audioPayload?.url?{url:audioPayload.url}:audioPayload);try{await this.sock.sendMessage(jid,{audio:audioContent,mimetype:"audio/mp4",ptt:false,fileName,contextInfo:{externalAdReply:{title:title||"YASHI HALLS AUDIO",body:"Official Audio Engine (2GB Ready)",thumbnailUrl:thumbnailUrl||BRAND_LOGO_URL,sourceUrl:sourceUrl||WHATSAPP_CHANNEL_URL,mediaType:1,renderLargerThumbnail:true}}},{quoted:quotedMsg});this.addLog("INFO",`✅ Audio message delivered to ${jid}: ${fileName}`);return true}catch(audErr:any){try{await this.sock.sendMessage(jid,{audio:audioContent,mimetype:"audio/mp4",ptt:false,fileName},{quoted:quotedMsg});this.addLog("INFO",`✅ Audio message (plain) delivered to ${jid}: ${fileName}`);return true}catch{}this.addLog("INFO",`Sending audio as 2GB-compatible document: ${fileName}`);await this.sock.sendMessage(jid,{document:audioContent,mimetype:"audio/mpeg",fileName:fileName||"audio_track.mp3",caption:`🎵 *${title||fileName}*\n⚡ *Transmitted via YASHI HALLS 2GB Media Engine*\n\n> ⚡ *ＰＯＷＥＲＥＤ  ＢＹ   ＹＡＳＨＩ   ＨＡＬＬＳ*`},{quoted:quotedMsg});return true}}catch(err){this.addLog("ERROR",`Failed to send audio message: ${err?.message||err}`);return false}}async sendImageAttachment(jid,quotedMsg,imageBuffer,caption,mimetype="image/jpeg"){if(!this.sock)return false;try{await this.sock.sendMessage(jid,{image:imageBuffer,mimetype,caption},{quoted:quotedMsg});this.addLog("INFO",`\u2705 Image attachment delivered to ${jid} (${(imageBuffer.length/1024).toFixed(1)} KB)`);return true}catch(err){this.addLog("ERROR",`Failed to send image attachment: ${err?.message||err}`);return false}}async sendBrandLogoImageOrFallback(jid,quotedMsg){if(!this.sock)return false;try{await this.sock.sendMessage(jid,{image:{url:this.state.config.botLogoUrl||BRAND_LOGO_URL},caption:`\u{1F451} *${this.state.config.botName.toUpperCase()}* \u{1F451}
+}async sendAudio(jid: string, quotedMsg: any, audioPayload: any, fileName: string, title?: string, thumbnailUrl?: string, sourceUrl?: string, mimeType?: string) {
+  if (!this.sock) return false;
+  const resolvedMime = (mimeType && String(mimeType).trim()) || (/\.m4a$/i.test(fileName || "") ? "audio/mp4" : "audio/mpeg");
+  const audioContent = Buffer.isBuffer(audioPayload) ? audioPayload : (audioPayload?.url ? { url: audioPayload.url } : audioPayload);
+  try {
+    try {
+      await this.sock.sendMessage(
+        jid,
+        { audio: audioContent, mimetype: resolvedMime, ptt: false, fileName },
+        quotedMsg ? { quoted: quotedMsg } : undefined
+      );
+      this.addLog("INFO", `✅ Audio message delivered to ${jid}: ${fileName} (${resolvedMime})`);
+      return true;
+    } catch (audErr: any) {
+      this.addLog("WARN", `Quoted audio send notice (${audErr?.message || audErr}); retrying direct audio...`);
+      try {
+        await this.sock.sendMessage(jid, { audio: audioContent, mimetype: resolvedMime, ptt: false, fileName });
+        this.addLog("INFO", `✅ Audio message (direct) delivered to ${jid}: ${fileName} (${resolvedMime})`);
+        return true;
+      } catch (audErr2: any) {
+        this.addLog("WARN", `Direct audio fallback notice (${audErr2?.message || audErr2}); sending as audio document...`);
+      }
+      await this.sock.sendMessage(
+        jid,
+        {
+          document: audioContent,
+          mimetype: resolvedMime,
+          fileName: fileName || "audio_track.mp3",
+          caption: `🎵 *${title || fileName}*\n⚡ *Transmitted via YASHI HALLS 2GB Media Engine*\n\n> ⚡ *ＰＯＷＥＲＥＤ  ＢＹ   ＹＡＳＨＩ   ＨＡＬＬＳ*`,
+        },
+        quotedMsg ? { quoted: quotedMsg } : undefined
+      );
+      this.addLog("INFO", `✅ Audio document delivered to ${jid}: ${fileName}`);
+      return true;
+    }
+  } catch (err: any) {
+    this.addLog("ERROR", `Failed to send audio message: ${err?.message || err}`);
+    return false;
+  }
+}async sendImageAttachment(jid,quotedMsg,imageBuffer,caption,mimetype="image/jpeg"){if(!this.sock)return false;try{await this.sock.sendMessage(jid,{image:imageBuffer,mimetype,caption},{quoted:quotedMsg});this.addLog("INFO",`\u2705 Image attachment delivered to ${jid} (${(imageBuffer.length/1024).toFixed(1)} KB)`);return true}catch(err){this.addLog("ERROR",`Failed to send image attachment: ${err?.message||err}`);return false}}async sendBrandLogoImageOrFallback(jid,quotedMsg){if(!this.sock)return false;try{await this.sock.sendMessage(jid,{image:{url:this.state.config.botLogoUrl||BRAND_LOGO_URL},caption:`\u{1F451} *${this.state.config.botName.toUpperCase()}* \u{1F451}
 _World-Class WhatsApp Bot Architecture_
 \u26A1 *Channel:* ${WHATSAPP_CHANNEL_URL}
 \u{1F4DE} *Support:* ${OWNER_HOTLINE}
@@ -3579,6 +5052,9 @@ async sendInteractiveButtonsOrFallback(
       buttons?: Array<{ buttonId: string; buttonText: { displayText: string } }>;
       sections?: Array<{ title: string; rows: Array<{ title: string; id: string; description?: string }> }>;
       urls?: Array<{ displayText: string; url: string }>;
+      copyCodes?: Array<{ displayText?: string; copyCode: string }>;
+      calls?: Array<{ displayText: string; phoneNumber: string }>;
+      mode?: string;
       buttonText?: string;
       includeLogo?: boolean;
     }
@@ -3590,37 +5066,48 @@ async sendInteractiveButtonsOrFallback(
     const title = content.title || `👑 ${botName} • WA ASSISTANT 👑`;
 
     const useUi = this.isUiMenuSupported(quotedMsg, jid);
+    const useButtons = this.isButtonMenuMode(quotedMsg, jid);
+    const shouldSendNative = useUi || useButtons;
     let imagePayload: any = content.image || null;
-    if (useUi && !imagePayload && content.includeLogo !== false) {
+    if (shouldSendNative && !imagePayload && content.includeLogo !== false) {
       try {
         imagePayload = await this.getLogoBuffer();
       } catch {}
     }
 
-    // 1. Try sending true WhatsApp Interactive NativeFlow message ONLY on supported Android clients
-    if (useUi) {
+    // 1. Try sending true WhatsApp Interactive NativeFlow message on Android UI or explicit Button Mode
+    if (shouldSendNative) {
+      const baseBtnPayload = {
+        title,
+        text: content.interactiveText || content.text,
+        footer,
+        buttons: content.buttons,
+        sections: content.sections,
+        buttonText: content.buttonText || "📂 SELECT MENU CATEGORY",
+        urls: content.urls,
+        copyCodes: content.copyCodes,
+      };
+      const sendOpts = {
+        quoted: quotedMsg,
+        onSentMessage: (m: any) => this.cacheMessage(m),
+      };
       try {
-        if (this.sock) {
-          await sendButtons(
-            this.sock,
-            jid,
-            {
-              title,
-              text: content.interactiveText || content.text,
-              footer,
-              image: imagePayload || undefined,
-              buttons: content.buttons,
-              sections: content.sections,
-              buttonText: content.buttonText || "📂 SELECT MENU CATEGORY",
-              urls: content.urls,
-              copyCodes: content.copyCodes,
-            },
-            { quoted: quotedMsg }
-          );
-          this.addLog("INFO", `✅ Delivered ZQ native interactive buttons with header banner to ${jid.split("@")[0]}`);
-          return;
-        }
+        await sendButtons(
+          this.sock,
+          jid,
+          imagePayload ? { ...baseBtnPayload, image: imagePayload } : baseBtnPayload,
+          sendOpts
+        );
+        this.addLog("INFO", `✅ Delivered ZQ native interactive buttons (${useButtons ? "BUTTON MODE" : "UI MODE"}) to ${jid.split("@")[0]}`);
+        return;
       } catch (err: any) {
+        if (imagePayload) {
+          try {
+            await sendButtons(this.sock, jid, baseBtnPayload, sendOpts);
+            this.addLog("INFO", `✅ Delivered ZQ native interactive buttons (text header) to ${jid.split("@")[0]}`);
+            return;
+          } catch {}
+        }
         this.addLog("INFO", `Interactive native button notice: ${err?.message || err}. Delivering rich text fallback.`);
       }
     }
@@ -3746,8 +5233,9 @@ _${footer}_`;
         return;
       }
 
-      // Film-style Details & Download Card for Android; Clean Text Status for iOS / PC
+      // Film-style Details & Download Card for Android; Clean Text Status for Button/Text modes & Download Text toggle
       const useUiCards = this.isUiMenuSupported(msg, jid);
+      const wantTextStatus = this.shouldSendDownloadText(useUiCards);
       let statusCardMsgId: string | null = null;
       let textStatusKey: any = null;
       const botName = this.state.config.botName || "YASHI HALLS";
@@ -3800,7 +5288,7 @@ _${footer}_`;
         } catch (e) {}
       }
 
-      if (!useUiCards) {
+      if (wantTextStatus) {
         textStatusKey = await this.sendPlainTextStatus(
           jid,
           msg,
@@ -3854,7 +5342,8 @@ _${footer}_`;
                 height: 215,
               });
               await editHtmlApp(this.sock, jid, statusCardMsgId, successMarkup, { title: "✅ MEDIAFIRE COMPLETED", height: 215 }).catch(() => {});
-            } else if (!useUiCards && textStatusKey) {
+            }
+            if (wantTextStatus && textStatusKey) {
               await this.editPlainTextStatus(
                 jid,
                 textStatusKey,
@@ -3928,7 +5417,8 @@ _${footer}_`;
               height: 215,
             });
             await editHtmlApp(this.sock, jid, statusCardMsgId, successMarkup, { title: "✅ MEDIAFIRE COMPLETED", height: 215 }).catch(() => {});
-          } else if (!useUiCards && textStatusKey) {
+          }
+          if (wantTextStatus && textStatusKey) {
             await this.editPlainTextStatus(
               jid,
               textStatusKey,
@@ -3975,7 +5465,8 @@ _${footer}_`;
               height: 215,
             });
             await editHtmlApp(this.sock, jid, statusCardMsgId, errMarkup, { title: "❌ MEDIAFIRE FAILED", height: 215 }).catch(() => {});
-          } else if (!useUiCards && textStatusKey) {
+          }
+          if (wantTextStatus && textStatusKey) {
             await this.editPlainTextStatus(
               jid,
               textStatusKey,
@@ -4439,13 +5930,14 @@ ${langNote}
     void cleanupStaleMovieTempFiles().catch(() => {});
 
     const useUiCards = this.isUiMenuSupported(msg, jid);
+    const isButtonMode = this.isButtonMenuMode(msg, jid);
 
     // Check if query is asking for a film set
     const detectedSet = searchFilmSets(rawQuery);
     if (detectedSet) {
       const setCard = formatFilmSetCard(detectedSet, p);
       let sentImage = false;
-      if (useUiCards && detectedSet.posterUrl && this.sock) {
+      if ((useUiCards || isButtonMode) && detectedSet.posterUrl && this.sock) {
         try {
           await Promise.race([
             this.sock.sendMessage(jid, { image: { url: detectedSet.posterUrl }, caption: setCard }, { quoted: msg }),
@@ -4598,6 +6090,34 @@ ${langNote}
           } catch {}
         }
 
+        if (!sentDetailsCard && isButtonMode && this.sock) {
+          const btnBody = `${formatMovieCard(movie, p)}\n\n👇 *පහත Buttons Tap කර කෙලින්ම Quality එක තෝරා Download කරන්න:*`;
+          const btnPayload = {
+            title: `🎬 ${movie.title}`,
+            text: btnBody,
+            footer: `⚡ ${botName.toUpperCase()} • EXPRESS CINEMA`,
+            buttons: [
+              { buttonId: qualityButtons[0].copyCommand, buttonText: { displayText: `📥 ${qualityButtons[0].label} (${qualityButtons[0].size})` } },
+              { buttonId: qualityButtons[1].copyCommand, buttonText: { displayText: `📥 ${qualityButtons[1].label} (${qualityButtons[1].size})` } },
+              { buttonId: `${p}sub ${cleanTitleForCmd}`, buttonText: { displayText: "📝 Sinhala Sub (.SRT)" } },
+            ],
+          };
+          try {
+            await sendButtons(
+              this.sock,
+              jid,
+              movie.posterUrl ? { ...btnPayload, image: { url: movie.posterUrl } } : btnPayload,
+              { quoted: msg }
+            );
+            sentDetailsCard = true;
+          } catch {
+            try {
+              await sendButtons(this.sock, jid, btnPayload, { quoted: msg });
+              sentDetailsCard = true;
+            } catch {}
+          }
+        }
+
         if (!sentDetailsCard) {
           const textChoice = `${formatMovieCard(movie, p)}\n\n👇 *කුමන Quality එකෙන්ද අවශ්‍ය? පහත අංකය (1 / 2) Reply කරන්න හෝ Command එක Copy කර එවන්න:*\n\n1️⃣ \`${qualityButtons[0].copyCommand}\` _(${qualityButtons[0].label} • ${qualityButtons[0].size})_\n2️⃣ \`${qualityButtons[1].copyCommand}\` _(${qualityButtons[1].label} • ${qualityButtons[1].size})_`;
           let sentImg = false;
@@ -4622,9 +6142,10 @@ ${langNote}
       }
 
       // ───────────────────────────────────────────────────────────────────────────
-      // STEP 2: Quality Selected -> Card 2 for Android; Clean Plain-Text Status for iOS/PC
+      // STEP 2: Quality Selected -> Card 2 for Android; Clean Plain-Text Status when Download Text enabled
       // ───────────────────────────────────────────────────────────────────────────
       this.pendingFilmChoices.delete(jid);
+      const wantTextStatus = this.shouldSendDownloadText(useUiCards);
 
       const primaryMirror = allDownloads[0];
       const mirrorQuality = primaryMirror?.quality || preferredQuality.toUpperCase();
@@ -4636,7 +6157,7 @@ ${langNote}
 
       let textStatusKey: any = null;
 
-      // Send Card 2 ONLY on Android; send neat plain-text status on iOS / PC
+      // Send Card 2 on UI Mode; send neat plain-text status when wantTextStatus is true
       if (useUiCards && this.sock) {
         try {
           const initDlMarkup = generateFilmDownloadCardHtml({
@@ -4659,7 +6180,7 @@ ${langNote}
         } catch {}
       }
 
-      if (!useUiCards) {
+      if (wantTextStatus) {
         textStatusKey = await this.sendPlainTextStatus(
           jid,
           msg,
@@ -4678,8 +6199,10 @@ ${langNote}
         await this.reply(jid, msg, `⏳ *${movie.title}* (${mirrorQuality} • ${mirrorSize}) Download වෙමින් පවතී...`).catch(() => {});
       }
 
-      let lastEditAt = 0;
-      let lastPct = 0;
+      let lastCardEditAt = 0;
+      let lastCardPct = 0;
+      let lastTextEditAt = 0;
+      let lastTextPct = 0;
 
       const dlRes = await downloadMovieFileWithFallback(
         allDownloads,
@@ -4688,46 +6211,48 @@ ${langNote}
         (prog) => {
           if (!this.sock) return;
           const now = Date.now();
-          if (useUiCards) {
-            if (!dlCardMsgId) return;
-            if (now - lastEditAt < 2500 || Math.abs(prog.percent - lastPct) < 5) return;
-            lastEditAt = now;
-            lastPct = prog.percent;
+          if (useUiCards && dlCardMsgId) {
+            if (now - lastCardEditAt >= 2500 && Math.abs(prog.percent - lastCardPct) >= 5) {
+              lastCardEditAt = now;
+              lastCardPct = prog.percent;
 
-            const dlMarkup = generateFilmDownloadCardHtml({
-              botName,
-              title: movie.title,
-              status: "DOWNLOADING",
-              progress: prog.percent,
-              quality: prog.quality || mirrorQuality,
-              fileSize: prog.totalBytes > 0 ? formatBytesSize(prog.totalBytes) : mirrorSize,
-              downloadedText: `${formatBytesSize(prog.downloadedBytes)} / ${formatBytesSize(prog.totalBytes)}`,
-              height: 215,
-            });
-            void editHtmlApp(this.sock, jid, dlCardMsgId, dlMarkup, {
-              title: `⏳ DOWNLOADING ${prog.percent}%`,
-              height: 215,
-            }).catch(() => {});
-          } else if (textStatusKey) {
-            if (now - lastEditAt < 5000 || Math.abs(prog.percent - lastPct) < 15) return;
-            lastEditAt = now;
-            lastPct = prog.percent;
-            const totalText = prog.totalBytes > 0 ? formatBytesSize(prog.totalBytes) : mirrorSize;
-            const dlBytesText = prog.totalBytes > 0 ? `${formatBytesSize(prog.downloadedBytes)} / ${totalText}` : undefined;
-            void this.editPlainTextStatus(
-              jid,
-              textStatusKey,
-              this.formatDownloadStatusText({
-                icon: "🎬",
-                platform: "MOVIE",
+              const dlMarkup = generateFilmDownloadCardHtml({
+                botName,
                 title: movie.title,
                 status: "DOWNLOADING",
-                quality: prog.quality || mirrorQuality,
-                fileSize: totalText,
                 progress: prog.percent,
-                detailLine: dlBytesText ? `📥 _Downloaded:_ ${dlBytesText}` : undefined,
-              })
-            );
+                quality: prog.quality || mirrorQuality,
+                fileSize: prog.totalBytes > 0 ? formatBytesSize(prog.totalBytes) : mirrorSize,
+                downloadedText: `${formatBytesSize(prog.downloadedBytes)} / ${formatBytesSize(prog.totalBytes)}`,
+                height: 215,
+              });
+              void editHtmlApp(this.sock, jid, dlCardMsgId, dlMarkup, {
+                title: `⏳ DOWNLOADING ${prog.percent}%`,
+                height: 215,
+              }).catch(() => {});
+            }
+          }
+          if (wantTextStatus && textStatusKey) {
+            if (now - lastTextEditAt >= 5000 && Math.abs(prog.percent - lastTextPct) >= 15) {
+              lastTextEditAt = now;
+              lastTextPct = prog.percent;
+              const totalText = prog.totalBytes > 0 ? formatBytesSize(prog.totalBytes) : mirrorSize;
+              const dlBytesText = prog.totalBytes > 0 ? `${formatBytesSize(prog.downloadedBytes)} / ${totalText}` : undefined;
+              void this.editPlainTextStatus(
+                jid,
+                textStatusKey,
+                this.formatDownloadStatusText({
+                  icon: "🎬",
+                  platform: "MOVIE",
+                  title: movie.title,
+                  status: "DOWNLOADING",
+                  quality: prog.quality || mirrorQuality,
+                  fileSize: totalText,
+                  progress: prog.percent,
+                  detailLine: dlBytesText ? `📥 _Downloaded:_ ${dlBytesText}` : undefined,
+                })
+              );
+            }
           }
         }
       );
@@ -4750,7 +6275,8 @@ ${langNote}
             title: "❌ DOWNLOAD FAILED",
             height: 215,
           }).catch(() => {});
-        } else if (!useUiCards && textStatusKey) {
+        }
+        if (wantTextStatus && textStatusKey) {
           await this.editPlainTextStatus(
             jid,
             textStatusKey,
@@ -4805,7 +6331,8 @@ ${langNote}
           title: "🚀 UPLOADING TO WHATSAPP",
           height: 215,
         }).catch(() => {});
-      } else if (!useUiCards && textStatusKey) {
+      }
+      if (wantTextStatus && textStatusKey) {
         void this.editPlainTextStatus(
           jid,
           textStatusKey,
@@ -4822,31 +6349,30 @@ ${langNote}
         );
       }
 
-      let lastUpEditAt = 0;
-      let lastUpPct = 0;
+      let lastCardUpEditAt = 0;
+      let lastTextUpEditAt = 0;
+      let lastTextUpPct = 0;
       let sentCompletedBanner = false;
 
       const sendCompletedCardNow = async () => {
         if (sentCompletedBanner || !this.sock) return;
         sentCompletedBanner = true;
-        if (!useUiCards) {
-          if (textStatusKey) {
-            await this.editPlainTextStatus(
-              jid,
-              textStatusKey,
-              this.formatDownloadStatusText({
-                icon: "🎬",
-                platform: "MOVIE",
-                title: movie.title,
-                status: "COMPLETED",
-                quality: dlRes.quality || mirrorQuality,
-                fileSize: sizeText,
-                detailLine: "👇 _චිත්‍රපටය පහතින් ලබාගන්න (Tap to Watch / Save)._",
-              })
-            );
-          }
-          return;
+        if (wantTextStatus && textStatusKey) {
+          await this.editPlainTextStatus(
+            jid,
+            textStatusKey,
+            this.formatDownloadStatusText({
+              icon: "🎬",
+              platform: "MOVIE",
+              title: movie.title,
+              status: "COMPLETED",
+              quality: dlRes.quality || mirrorQuality,
+              fileSize: sizeText,
+              detailLine: "👇 _චිත්‍රපටය පහතින් ලබාගන්න (Tap to Watch / Save)._",
+            })
+          );
         }
+        if (!useUiCards) return;
         const doneMarkup = generateFilmDownloadCardHtml({
           botName,
           title: movie.title,
@@ -4879,44 +6405,46 @@ ${langNote}
           const upPct = totalBytes > 0 ? Math.min(99, Math.max(2, Math.round((uploadedBytes / totalBytes) * 100))) : 50;
           const speedMb = (speedBps / (1024 * 1024)).toFixed(1);
 
-          if (useUiCards) {
-            if (!dlCardMsgId) return;
-            if (now - lastUpEditAt < 2500 && upPct < 99) return;
-            lastUpEditAt = now;
+          if (useUiCards && dlCardMsgId) {
+            if (now - lastCardUpEditAt >= 2500 || upPct >= 99) {
+              lastCardUpEditAt = now;
 
-            const upMarkup = generateFilmDownloadCardHtml({
-              botName,
-              title: movie.title,
-              status: "UPLOADING",
-              progress: upPct,
-              quality: dlRes.quality || mirrorQuality,
-              fileSize: sizeText,
-              downloadedText: `${formatBytesSize(uploadedBytes)} / ${formatBytesSize(totalBytes)} (${speedMb} MB/s)`,
-              fileName,
-              height: 215,
-            });
-            void editHtmlApp(this.sock, jid, dlCardMsgId, upMarkup, {
-              title: `🚀 UPLOADING • ${upPct}%`,
-              height: 215,
-            }).catch(() => {});
-          } else if (textStatusKey) {
-            if ((now - lastUpEditAt < 5000 || Math.abs(upPct - lastUpPct) < 20) && upPct < 99) return;
-            lastUpEditAt = now;
-            lastUpPct = upPct;
-            void this.editPlainTextStatus(
-              jid,
-              textStatusKey,
-              this.formatDownloadStatusText({
-                icon: "🎬",
-                platform: "MOVIE",
+              const upMarkup = generateFilmDownloadCardHtml({
+                botName,
                 title: movie.title,
                 status: "UPLOADING",
+                progress: upPct,
                 quality: dlRes.quality || mirrorQuality,
                 fileSize: sizeText,
-                progress: upPct,
-                detailLine: `🚀 _Uploaded:_ ${formatBytesSize(uploadedBytes)} / ${formatBytesSize(totalBytes)} (${speedMb} MB/s)`,
-              })
-            );
+                downloadedText: `${formatBytesSize(uploadedBytes)} / ${formatBytesSize(totalBytes)} (${speedMb} MB/s)`,
+                fileName,
+                height: 215,
+              });
+              void editHtmlApp(this.sock, jid, dlCardMsgId, upMarkup, {
+                title: `🚀 UPLOADING • ${upPct}%`,
+                height: 215,
+              }).catch(() => {});
+            }
+          }
+          if (wantTextStatus && textStatusKey) {
+            if ((now - lastTextUpEditAt >= 5000 && Math.abs(upPct - lastTextUpPct) >= 20) || upPct >= 99) {
+              lastTextUpEditAt = now;
+              lastTextUpPct = upPct;
+              void this.editPlainTextStatus(
+                jid,
+                textStatusKey,
+                this.formatDownloadStatusText({
+                  icon: "🎬",
+                  platform: "MOVIE",
+                  title: movie.title,
+                  status: "UPLOADING",
+                  quality: dlRes.quality || mirrorQuality,
+                  fileSize: sizeText,
+                  progress: upPct,
+                  detailLine: `🚀 _Uploaded:_ ${formatBytesSize(uploadedBytes)} / ${formatBytesSize(totalBytes)} (${speedMb} MB/s)`,
+                })
+              );
+            }
           }
         },
         sendCompletedCardNow
@@ -4982,7 +6510,8 @@ ${movie.hasSinhalaSub ? "📝 *Sinhala Subtitles Included*" : ""}
               bypassDownload: true,
             }).catch(() => {});
           }
-        } else if (!useUiCards && textStatusKey) {
+        }
+        if (wantTextStatus && textStatusKey) {
           await this.editPlainTextStatus(
             jid,
             textStatusKey,
@@ -5060,14 +6589,14 @@ ${movie.hasSinhalaSub ? "📝 *Sinhala Subtitles Included*" : ""}
     }
 
     const candidatePaths = [
+      path.resolve(process.cwd(), 'public', 'assets', 'aistudio', 'IMG-20261210-WA0010_7cad443d.jpg'),
       path.resolve(process.cwd(), 'data', 'bot_header_banner.png'),
       path.resolve(process.cwd(), 'public', 'assets', 'bot_header_banner.png'),
+      '/public/assets/aistudio/IMG-20261210-WA0010_7cad443d.jpg',
       '/data/bot_header_banner.png',
       '/public/assets/bot_header_banner.png',
-      path.resolve(process.cwd(), 'public', 'assets', 'aistudio', 'file_00000000a5988208ba0d8759a81525b4_ee7e1d49.png'),
       path.resolve(process.cwd(), 'data', 'bot_logo.png'),
       path.resolve(process.cwd(), 'data', 'bot_logo_opt.jpg'),
-      '/public/assets/aistudio/file_00000000a5988208ba0d8759a81525b4_ee7e1d49.png',
       '/data/bot_logo.png',
       '/data/bot_logo_opt.jpg',
       '/app/applet/data/bot_logo.png',
@@ -5138,21 +6667,118 @@ ${movie.hasSinhalaSub ? "📝 *Sinhala Subtitles Included*" : ""}
     }
   }
 
-  isUiMenuSupported(msg: any, jid: string, forceClassic = false): boolean {
-    if (forceClassic) return false;
-    if (this.classicMenuUsers.has(jid)) return false;
+  getEffectiveMenuStyle(msg: any, jid: string, forceClassic = false): "ui" | "button" | "text" {
+    if (forceClassic) return "text";
+    if (this.classicMenuUsers.has(jid)) return "text";
+    if (this.buttonMenuUsers.has(jid)) return "button";
+
     const device = this.detectClientDevice(msg);
     if (device !== "unknown") {
       this.lastClientDevice.set(jid, device);
-      // In-Chat HTML App cards & animations render natively on official Android WhatsApp clients only.
-      // iOS, Web, Desktop automatically receive clean text-only messages.
-      return device === "android";
     }
-    const remembered = this.lastClientDevice.get(jid);
-    if (remembered) {
-      return remembered === "android";
+    const resolvedDevice = device !== "unknown" ? device : (this.lastClientDevice.get(jid) || "unknown");
+
+    if (this.uiMenuUsers.has(jid)) {
+      return resolvedDevice === "android" ? "ui" : "text";
     }
-    return false;
+
+    const globalStyle = this.state?.config?.menuStyle;
+    if (globalStyle === "button") return "button";
+    if (globalStyle === "text") return "text";
+    // Default "ui": In-Chat HTML App cards & animations render natively on official Android WhatsApp clients.
+    return resolvedDevice === "android" ? "ui" : "text";
+  }
+
+  isButtonMenuMode(msg: any, jid: string, forceClassic = false): boolean {
+    return this.getEffectiveMenuStyle(msg, jid, forceClassic) === "button";
+  }
+
+  isUiMenuSupported(msg: any, jid: string, forceClassic = false): boolean {
+    return this.getEffectiveMenuStyle(msg, jid, forceClassic) === "ui";
+  }
+
+  shouldSendDownloadText(useUiCards: boolean): boolean {
+    if (!useUiCards) return true;
+    return this.state?.config?.downloadTextEnabled !== false;
+  }
+
+  async sendButtonSystemConfirmation(jid: string, msg: any, enabled: boolean, isOwner: boolean, isGlobal = false) {
+    const p = this.state.config.prefix || ".";
+    const botName = (this.state.config.botName || "YASHI HALLS MINI").toUpperCase();
+    const scopeLabel = isGlobal ? "GLOBAL (ALL CHATS)" : "THIS CHAT";
+    const text = `🔘 *WHATSAPP BUTTON SYSTEM ${enabled ? "ACTIVATED" : "DEACTIVATED"}!* ✅
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+🎯 *Scope:* ${scopeLabel}
+🎨 *UI System:* Preserved (${p}ui on)
+🔘 *Button System:* Active (${p}btnmenu / ${p}menu)
+📝 *Download Text:* ${this.state.config.downloadTextEnabled !== false ? "🟢 ON (Status + Captions)" : "🔴 OFF (In UI Mode)"}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+💡 පහත Buttons Tap කර කෙලින්ම Button Menu එක හෝ වෙනත් Mode එකක් තෝරන්න 👇`;
+
+    if (this.sock) {
+      try {
+        await sendButtons(
+          this.sock,
+          jid,
+          {
+            title: `🔘 ${botName} • BUTTON SYSTEM`,
+            text,
+            footer: `⚡ ${botName} • SEPARATE BUTTON ENGINE`,
+            buttons: [
+              { buttonId: `${p}btnmenu`, buttonText: { displayText: "📋 Open Button Menu" } },
+              { buttonId: `${p}menu dl`, buttonText: { displayText: "📥 Downloads Menu" } },
+              { buttonId: `${p}ui on`, buttonText: { displayText: "🎨 Switch to UI Mode" } },
+            ],
+          },
+          { quoted: msg }
+        );
+        return;
+      } catch {}
+    }
+    await this.reply(jid, msg, text);
+  }
+
+  async sendButtonSystemStatusCard(jid: string, msg: any, isOwner: boolean) {
+    const p = this.state.config.prefix || ".";
+    const botName = (this.state.config.botName || "YASHI HALLS MINI").toUpperCase();
+    const activeStyle = this.getEffectiveMenuStyle(msg, jid);
+    const dlTextStatus = this.state.config.downloadTextEnabled !== false ? "🟢 ON" : "🔴 OFF";
+    const text = `🎛️ *MENU & BUTTON SYSTEM CONTROLLER*
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+📌 *Active Mode:* ${activeStyle === "button" ? "🔘 BUTTON SYSTEM" : activeStyle === "ui" ? "🎨 UI HTML SYSTEM" : "📝 CLEAN TEXT SYSTEM"}
+🌐 *Default Setting:* ${(this.state.config.menuStyle || "ui").toUpperCase()}
+📝 *Download Text:* ${dlTextStatus}
+
+*Commands:*
+• *${p}btn on* — Button System සක්‍රිය කිරීම
+• *${p}ui on* — UI Card System සක්‍රිය කිරීම
+• *${p}ui off* — Clean Text Menu සක්‍රිය කිරීම
+${isOwner ? `• *${p}menu mode button|ui|text* — සැමටම Default Mode වෙනස් කිරීම\n• *${p}dltext on|off* — Download Text Status පාලනය` : ""}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+👇 පහත බටන් එකක් Tap කර Mode එක මාරු කරන්න:`;
+
+    if (this.sock) {
+      try {
+        await sendButtons(
+          this.sock,
+          jid,
+          {
+            title: `🎛️ ${botName} • MENU MODES`,
+            text,
+            footer: `⚡ ${botName} • DUAL UI + BUTTON SYSTEM`,
+            buttons: [
+              { buttonId: `btn_mode_button`, buttonText: { displayText: "🔘 Button Mode" } },
+              { buttonId: `btn_mode_ui`, buttonText: { displayText: "🎨 UI App Mode" } },
+              { buttonId: `btn_mode_text`, buttonText: { displayText: "📝 Text Mode" } },
+              { buttonId: `${p}menu`, buttonText: { displayText: "📋 Open Menu" } },
+            ],
+          },
+          { quoted: msg }
+        );
+        return;
+      } catch {}
+    }
+    await this.reply(jid, msg, text);
   }
 
   toUnicodeBold(text: string): string {
@@ -5292,8 +6918,9 @@ ${movie.hasSinhalaSub ? "📝 *Sinhala Subtitles Included*" : ""}
     const p = this.state.config.prefix || '.';
     const botName = this.state.config.botName || 'YASHI HALLS MINI';
     const useHtmlUi = this.isUiMenuSupported(msg, jid, Boolean(options.forceClassic));
+    const useButtonUi = this.isButtonMenuMode(msg, jid, Boolean(options.forceClassic));
 
-    // 1. Deliver Android In-Chat HTML App Card ONLY on supported Android clients
+    // 1. Deliver Android In-Chat HTML App Card ONLY on supported Android clients in UI Mode
     if (useHtmlUi && this.sock) {
       const markup = generateCategorySubmenuHtml({
         title: options.title,
@@ -5321,110 +6948,194 @@ ${movie.hasSinhalaSub ? "📝 *Sinhala Subtitles Included*" : ""}
       }
     }
 
-    // 2. Pure Clean Text Menu for iOS / Web / Desktop / .textmenu (no card images/animations)
+    // 2. Clean Boxed Command Listing matching Screenshot Category Submenu Design
     if (!useHtmlUi) {
       this.classicMenuContext.set(jid, Date.now());
     }
-    const styledBotName = this.toUnicodeBold(botName.toUpperCase());
-    const styledTitle = this.toUnicodeBold(options.title.toUpperCase());
-    const commandLines = options.cards.map((c, i) => {
-      const emoji = c.emoji || options.icon || "⚡";
+    const cleanBotTitle = botName.toUpperCase();
+    const cleanCategoryTitle = options.title.replace(/\s+MENU$/i, "").toUpperCase();
+    const commandLines = options.cards.map((c) => {
       const cmdCapsule = c.capsule.startsWith(p) ? c.capsule : `${p}${c.capsule}`;
-      const numKeycap = this.formatKeycapNum(i + 1);
-      const descLine = c.desc ? `\n       └ _${c.desc}_` : "";
-      return `  ${numKeycap}  ${emoji}  \`${cmdCapsule}\`${descLine}`;
-    }).join('\n\n');
+      const baseCmd = cmdCapsule.split(/\s+/)[0];
+      return `│ ➠ ${baseCmd}`;
+    }).join('\n');
 
-    const cleanCaption = `╭─── ✦ ${options.icon} ${styledTitle} ✦ ───╮
-│ ⚡ *${options.cards.length} Commands* • *Clean Text View*
-╰──────────────────────────────╯
+    const cleanCaption = `┌───〔 ${options.icon} ${cleanCategoryTitle} 〕───➤
+│ 📝 Category : ${cleanCategoryTitle}
+│ 📊 Available : ${options.cards.length}
+└────────────────────➤
 
 ${commandLines}
+└────────────────────➤
 
-──────────────────────────────
-↩️ *0* හෝ \`${p}menu\` යවා ප්‍රධාන මෙනුවට යන්න.
-💡 *Tap & Hold* කර ඕනෑම Command එකක් Copy කරගන්න.
-> © ${styledBotName} • 𝟐𝟒/𝟕 𝐄𝐍𝐆𝐈𝐍𝐄`;
+| © POWERED BY ${cleanBotTitle} </>`;
+
+    // 2A. Dedicated WhatsApp Interactive Button System for Submenus
+    if (useButtonUi && this.sock) {
+      try {
+        const quickBtns =
+          options.quickButtons && options.quickButtons.length > 0
+            ? options.quickButtons.slice(0, 3).map((b) => ({
+                buttonId: b.buttonId,
+                buttonText: { displayText: b.displayText },
+              }))
+            : undefined;
+        await sendButtons(
+          this.sock,
+          jid,
+          {
+            text: cleanCaption,
+            footer: "",
+            buttons: quickBtns,
+            urls: [{ displayText: "View channel", url: WHATSAPP_CHANNEL_URL }],
+            copyCodes: options.copyCodes,
+          },
+          { quoted: msg, onSentMessage: (m: any) => this.cacheMessage(m) }
+        );
+        this.addLog("INFO", `🔘 [BUTTON MENU] Delivered interactive submenu "${options.title}" to ${jid.split("@")[0]}`);
+        return;
+      } catch (btnErr: any) {
+        this.addLog("WARN", `[BUTTON SUBMENU] Native button send notice: ${btnErr?.message || btnErr}, using text fallback.`);
+      }
+    }
 
     if (!useHtmlUi) {
-      await this.reply(jid, msg, cleanCaption);
+      await this.reply(jid, msg, `${cleanCaption}\n\n↩️ Reply *0* or *${p}menu* for Main Menu`);
       return;
     }
 
     if (this.sock) {
       try {
-        const cardPng = await generateMenuCardPng({
-          title: options.title,
-          subtitle: `${botName.toUpperCase()} • ${options.cards.length} COMMANDS`,
-          cards: options.cards.slice(0, 12).map((c) => ({
-            name: c.name,
-            desc: c.desc,
-            capsule: c.capsule.startsWith(p) ? c.capsule : `${p}${c.capsule}`,
-          })),
-          theme: options.theme || 'purple',
-          icon: options.icon || '⚡',
-          footer: `REPLY 0 FOR MAIN MENU • ${botName.toUpperCase()}`,
-        });
+        let logoBuffer: Buffer | null = null;
+        try {
+          logoBuffer = await this.getLogoBuffer();
+        } catch {}
 
         await this.sock.sendMessage(
           jid,
           {
-            image: cardPng,
-            caption: cleanCaption,
+            image: logoBuffer || (await generateMenuCardPng({
+              title: options.title,
+              subtitle: `${botName.toUpperCase()} • ${options.cards.length} COMMANDS`,
+              cards: options.cards.slice(0, 12).map((c) => ({
+                name: c.name,
+                desc: c.desc,
+                capsule: c.capsule.startsWith(p) ? c.capsule : `${p}${c.capsule}`,
+              })),
+              theme: options.theme || 'purple',
+              icon: options.icon || '⚡',
+              footer: `REPLY 0 FOR MAIN MENU • ${botName.toUpperCase()}`,
+            })),
+            caption: `${cleanCaption}\n\n↩️ Reply *0* or *${p}menu* for Main Menu`,
           },
           { quoted: msg }
         );
         return;
       } catch (imgErr: any) {
-        console.warn('[CLASSIC CARD] PNG render notice, using text fallback:', imgErr?.message || imgErr);
+        console.warn('[CLASSIC CARD] Image render notice, using text fallback:', imgErr?.message || imgErr);
       }
     }
 
-    await this.reply(jid, msg, cleanCaption);
+    await this.reply(jid, msg, `${cleanCaption}\n\n↩️ Reply *0* or *${p}menu* for Main Menu`);
   }
 
   async sendAiMenuCard(jid: string, msg: any, forceClassic = false) {
     const p = this.state.config.prefix || '.';
     await this.sendCategoryMenuCard(jid, msg, {
-      title: "AI COMMANDS MENU",
+      title: "MEDIA",
       theme: "cyan",
-      icon: "🤖",
+      icon: "🧿",
       forceClassic,
       cards: [
-        { emoji: "🤖", name: "AI / Gemini", desc: "GEMINI 2.5 FLASH ULTRA", capsule: `${p}ai <prompt>` },
-        { emoji: "🌐", name: "Translate", desc: "SINHALA & MULTILINGUAL AI", capsule: `${p}translate <lang> <text>` },
-        { emoji: "📝", name: "Summarize", desc: "DOCUMENT & ARTICLE SUMMARIZER", capsule: `${p}summarize <text>` },
-        { emoji: "✍️", name: "Write", desc: "ESSAYS, EMAILS & SCRIPTS", capsule: `${p}write <prompt>` },
-        { emoji: "💻", name: "Code", desc: "CODE GENERATOR & BUG FIXER", capsule: `${p}code <prompt>` },
-        { emoji: "🎨", name: "Imagine", desc: "PHOTOREALISTIC AI ART", capsule: `${p}imagine <prompt>` },
-        { emoji: "🔍", name: "OCR", desc: "IMAGE TEXT EXTRACTOR", capsule: `${p}ocr` },
-        { emoji: "🖼️", name: "Sticker", desc: "CONVERT IMAGE TO STICKER", capsule: `${p}sticker` },
-        { emoji: "🎙️", name: "VoiceTrans", desc: "VOICE NOTE TO SINHALA", capsule: `${p}voicetrans <lang>` },
-        { emoji: "🎵", name: "Shazam", desc: "AUDIO SONG IDENTIFIER", capsule: `${p}shazam` },
+        { emoji: "🤖", name: "AI", desc: "GEMINI AI CHAT", capsule: `${p}ai` },
+        { emoji: "🎨", name: "Aisticker", desc: "AI STICKER", capsule: `${p}aisticker` },
+        { emoji: "💬", name: "Gemini", desc: "GEMINI PRO", capsule: `${p}gemini` },
+        { emoji: "🖼️", name: "Imagine", desc: "AI IMAGE ART", capsule: `${p}imagine` },
+        { emoji: "📸", name: "GetDP", desc: "FETCH USER DP", capsule: `${p}getdp` },
+        { emoji: "📰", name: "Hiru", desc: "SRI LANKA NEWS", capsule: `${p}hiru` },
+        { emoji: "📜", name: "Lyrics", desc: "SONG LYRICS", capsule: `${p}lyrics` },
+        { emoji: "🖼️", name: "Psticker", desc: "PHOTO TO STICKER", capsule: `${p}psticker` },
+        { emoji: "📥", name: "Save", desc: "SAVE STATUS", capsule: `${p}save` },
+        { emoji: "🖼️", name: "Sticker", desc: "MAKE STICKER", capsule: `${p}sticker` },
+        { emoji: "🖼️", name: "ToImg", desc: "STICKER TO IMAGE", capsule: `${p}toimg` },
+        { emoji: "🎥", name: "ToVideo", desc: "STICKER TO VIDEO", capsule: `${p}tovideo` },
+        { emoji: "✨", name: "RemoveBG", desc: "REMOVE BACKGROUND", capsule: `${p}removebg` },
+        { emoji: "🔠", name: "ATTP", desc: "TEXT STICKER", capsule: `${p}attp` },
+        { emoji: "📝", name: "Summarize", desc: "SUMMARIZE TEXT", capsule: `${p}summarize` },
+        { emoji: "🌐", name: "Translate", desc: "TRANSLATE TEXT", capsule: `${p}translate` },
+        { emoji: "😂", name: "Meme", desc: "SINHALA MEME", capsule: `${p}meme` },
+        { emoji: "🔍", name: "OCR", desc: "READ IMAGE TEXT", capsule: `${p}ocr` },
+        { emoji: "🔍", name: "Shazam", desc: "IDENTIFY SONG", capsule: `${p}shazam` },
+        { emoji: "🔎", name: "YTS", desc: "YOUTUBE SEARCH", capsule: `${p}yts` },
       ]
+    });
+  }
+
+  async sendLogoMenuCard(jid: string, msg: any, forceClassic = false) {
+    const p = this.state.config.prefix || '.';
+    const logoStyles = [
+      "naruto", "dragonball", "onepiece", "3dcomic", "marvel", "deadpool",
+      "blackpink", "harrypotter", "glitch", "rainbow", "glass", "frostedGlass",
+      "neonGlass", "gold", "silver", "diamond", "water", "smoke", "ice",
+      "crystal", "modern", "christmas", "halloween", "graffiti", "sand",
+      "sky", "space"
+    ];
+    await this.sendCategoryMenuCard(jid, msg, {
+      title: "LOGO",
+      theme: "pink",
+      icon: "🎨",
+      forceClassic,
+      cards: logoStyles.map((s) => ({
+        emoji: "🎨",
+        name: s.toUpperCase(),
+        desc: `${s.toUpperCase()} LOGO`,
+        capsule: `${p}${s}`,
+      })),
+    });
+  }
+
+  async sendMainMenuCard(jid: string, msg: any, forceClassic = false) {
+    const p = this.state.config.prefix || '.';
+    const mainCmds = [
+      "alive", "botinfo", "btn", "cjid", "creact", "help", "info",
+      "jid", "menu", "owner", "pair", "ping", "prefix", "public",
+      "private", "restart", "runtime", "settings", "speed", "status",
+      "ui", "uptime"
+    ];
+    await this.sendCategoryMenuCard(jid, msg, {
+      title: "MAIN",
+      theme: "gold",
+      icon: "🎯",
+      forceClassic,
+      cards: mainCmds.map((c) => ({
+        emoji: "🎯",
+        name: c.toUpperCase(),
+        desc: c.toUpperCase(),
+        capsule: `${p}${c}`,
+      })),
     });
   }
 
   async sendGroupMenuCard(jid: string, msg: any, forceClassic = false) {
     const p = this.state.config.prefix || '.';
     await this.sendCategoryMenuCard(jid, msg, {
-      title: "GROUP MANAGEMENT MENU",
+      title: "GROUP",
       theme: "blue",
       icon: "👥",
       forceClassic,
       cards: [
         { emoji: "ℹ️", name: "GroupInfo", desc: "SECURITY & GROUP STATS", capsule: `${p}groupinfo` },
         { emoji: "👑", name: "Admins", desc: "LIST GROUP ADMINISTRATORS", capsule: `${p}admins` },
-        { emoji: "📢", name: "TagAll", desc: "MENTION ALL MEMBERS", capsule: `${p}tagall <msg>` },
-        { emoji: "👻", name: "HideTag", desc: "GHOST MENTION WITHOUT TEXT", capsule: `${p}hidetag <msg>` },
-        { emoji: "🚫", name: "Kick", desc: "REMOVE GROUP PARTICIPANT", capsule: `${p}kick <@user>` },
-        { emoji: "➕", name: "Add", desc: "ADD NUMBER TO GROUP", capsule: `${p}add <number>` },
-        { emoji: "⬆️", name: "Promote", desc: "MAKE MEMBER ADMIN", capsule: `${p}promote <@user>` },
-        { emoji: "⬇️", name: "Demote", desc: "REMOVE ADMIN ROLE", capsule: `${p}demote <@user>` },
+        { emoji: "📢", name: "TagAll", desc: "MENTION ALL MEMBERS", capsule: `${p}tagall` },
+        { emoji: "👻", name: "HideTag", desc: "GHOST MENTION WITHOUT TEXT", capsule: `${p}hidetag` },
+        { emoji: "🚫", name: "Kick", desc: "REMOVE GROUP PARTICIPANT", capsule: `${p}kick` },
+        { emoji: "➕", name: "Add", desc: "ADD NUMBER TO GROUP", capsule: `${p}add` },
+        { emoji: "⬆️", name: "Promote", desc: "MAKE MEMBER ADMIN", capsule: `${p}promote` },
+        { emoji: "⬇️", name: "Demote", desc: "REMOVE ADMIN ROLE", capsule: `${p}demote` },
         { emoji: "🔇", name: "Mute", desc: "DISABLE GROUP MESSAGES", capsule: `${p}mute` },
         { emoji: "🔊", name: "Unmute", desc: "ENABLE GROUP MESSAGES", capsule: `${p}unmute` },
-        { emoji: "⚠️", name: "Warn", desc: "ISSUE USER WARNING", capsule: `${p}warn <@user>` },
-        { emoji: "🛡️", name: "AntiLink", desc: "AUTO REMOVE LINK SPAMMERS", capsule: `${p}antilink on/off` },
+        { emoji: "⚠️", name: "Warn", desc: "ISSUE USER WARNING", capsule: `${p}warn` },
+        { emoji: "🛡️", name: "AntiLink", desc: "AUTO REMOVE LINK SPAMMERS", capsule: `${p}antilink` },
       ]
     });
   }
@@ -5432,23 +7143,26 @@ ${commandLines}
   async sendDownloadMenuHtmlApp(jid: string, msg: any, forceClassic = false) {
     const p = this.state.config.prefix || '.';
     await this.sendCategoryMenuCard(jid, msg, {
-      title: "DOWNLOAD MENU",
+      title: "DOWNLOAD",
       theme: "purple",
       icon: "📥",
       forceClassic,
       cards: [
-        { emoji: "🎵", name: "Song", desc: "HIGH QUALITY MP3 TRACK", capsule: `${p}song <title>` },
-        { emoji: "🎬", name: "Video", desc: "1080P HD MP4 VIDEO", capsule: `${p}video <title>` },
-        { emoji: "▶️", name: "Play", desc: "FAST YOUTUBE MUSIC", capsule: `${p}play <title>` },
-        { emoji: "🔊", name: "Audio", desc: "VOICE NOTE AUDIO", capsule: `${p}audio <title>` },
-        { emoji: "🔎", name: "YtSearch", desc: "YOUTUBE VIDEO SEARCH", capsule: `${p}ytsearch <query>` },
-        { emoji: "📁", name: "Mediafire", desc: "DIRECT MF DOWNLOAD (2GB)", capsule: `${p}mf <url>` },
-        { emoji: "🎵", name: "TikTok", desc: "TIKTOK NO WATERMARK", capsule: `${p}tt <url>` },
-        { emoji: "📘", name: "Facebook", desc: "FACEBOOK HD / SD", capsule: `${p}fb <url>` },
-        { emoji: "📸", name: "Instagram", desc: "INSTAGRAM REELS & POSTS", capsule: `${p}ig <url>` },
-        { emoji: "🐦", name: "Twitter", desc: "TWITTER / X VIDEO DOWNLOAD", capsule: `${p}twitter <url>` },
-        { emoji: "📦", name: "APK", desc: "ANDROID APK APPS", capsule: `${p}apk <app>` },
-        { emoji: "🎤", name: "Lyrics", desc: "FULL SONG LYRICS", capsule: `${p}lyrics <song>` },
+        { emoji: "📦", name: "APK", desc: "ANDROID APK APPS", capsule: `${p}apk` },
+        { emoji: "🔊", name: "Audio", desc: "VOICE NOTE AUDIO", capsule: `${p}audio` },
+        { emoji: "📘", name: "Facebook", desc: "FACEBOOK HD / SD", capsule: `${p}fb` },
+        { emoji: "📸", name: "Instagram", desc: "INSTAGRAM REELS & POSTS", capsule: `${p}ig` },
+        { emoji: "📁", name: "Mediafire", desc: "DIRECT MF DOWNLOAD", capsule: `${p}mediafire` },
+        { emoji: "▶️", name: "Play", desc: "FAST YOUTUBE MUSIC", capsule: `${p}play` },
+        { emoji: "🎵", name: "Song", desc: "HIGH QUALITY MP3 TRACK", capsule: `${p}song` },
+        { emoji: "🎧", name: "YTMP3", desc: "YOUTUBE AUDIO MP3", capsule: `${p}ytmp3` },
+        { emoji: "🎬", name: "YTMP4", desc: "YOUTUBE VIDEO MP4", capsule: `${p}ytmp4` },
+        { emoji: "🎵", name: "TikTok", desc: "TIKTOK NO WATERMARK", capsule: `${p}tiktok` },
+        { emoji: "🎬", name: "Video", desc: "1080P HD MP4 VIDEO", capsule: `${p}video` },
+        { emoji: "🔊", name: "SS", desc: "SOUND STICKER", capsule: `${p}ss` },
+        { emoji: "🐦", name: "Twitter", desc: "TWITTER / X VIDEO", capsule: `${p}twitter` },
+        { emoji: "🔎", name: "YtSearch", desc: "YOUTUBE SEARCH", capsule: `${p}ytsearch` },
+        { emoji: "🎤", name: "Lyrics", desc: "FULL SONG LYRICS", capsule: `${p}lyrics` },
       ]
     });
   }
@@ -5465,44 +7179,77 @@ ${commandLines}
     const senderNumber = jid.split('@')[0].split(':')[0];
     const isOwner = isOwnerArg !== undefined ? Boolean(isOwnerArg) : Boolean(msg?.key?.fromMe || senderNumber.includes('0740712934') || senderNumber.includes('94740712934'));
     const useHtmlUi = this.isUiMenuSupported(msg, jid, forceClassic);
-    const classicModeFlag = !useHtmlUi;
+    const useButtonUi = this.isButtonMenuMode(msg, jid, forceClassic);
+    const classicModeFlag = !useHtmlUi && !useButtonUi;
 
-    // Specific Category Submenus
-    if (sub.includes('down') || sub.includes('dl') || sub === '1' || sub === '2') {
+    // Specific Category Submenus (1–6 primary screenshot categories + extended categories)
+    if (sub.includes('down') || sub.includes('dl') || sub === '1') {
       await this.sendDownloadMenuHtmlApp(jid, msg, classicModeFlag);
       return;
     }
-    if (sub.includes('ai') || sub.includes('gemini') || sub === '10' || sub === '4') {
+    if (sub.includes('logo') || sub === '2') {
+      await this.sendLogoMenuCard(jid, msg, classicModeFlag);
+      return;
+    }
+    if (sub === 'main' || sub.includes('system') || sub.includes('bot') || sub === 'sys' || sub === '3' || sub === '8') {
+      await this.sendMainMenuCard(jid, msg, classicModeFlag);
+      return;
+    }
+    if (sub.includes('media') || sub.includes('ai') || sub.includes('gemini') || sub === '4') {
       await this.sendAiMenuCard(jid, msg, classicModeFlag);
       return;
     }
-    if (sub.includes('group') || sub.includes('admin') || sub === '5' || sub === '3') {
+    if (sub.includes('movie') || sub.includes('film') || sub === 'filmset' || sub === 'series' || sub.includes('cinema') || sub === '5') {
+      await this.sendCategoryMenuCard(jid, msg, {
+        title: "MOVIE",
+        theme: "gold",
+        icon: "🎥",
+        forceClassic: classicModeFlag,
+        cards: [
+          { emoji: "🎥", name: "Film", desc: "SINHALA SUB FILMS", capsule: `${p}film` },
+          { emoji: "🎥", name: "Movie", desc: "MOVIE SEARCH & DL", capsule: `${p}movie` },
+          { emoji: "🎥", name: "CineSubz", desc: "CINESUBZ FILMS", capsule: `${p}cinesubz` },
+          { emoji: "🎥", name: "SinhalaSub", desc: "SINHALA SUBTITLES", capsule: `${p}sinhalasub` },
+          { emoji: "🎥", name: "Cineru", desc: "CINERU SEARCH", capsule: `${p}cineru` },
+          { emoji: "🎥", name: "FilmDub", desc: "SINHALA DUBBED", capsule: `${p}filmdub` },
+          { emoji: "🎥", name: "Dub", desc: "DUBBED MOVIES", capsule: `${p}dub` },
+          { emoji: "🎥", name: "Sub", desc: "SUBTITLE DOWNLOAD", capsule: `${p}sub` },
+          { emoji: "🎥", name: "Subtitle", desc: "SRT SUBTITLES", capsule: `${p}subtitle` },
+          { emoji: "🎥", name: "SRT", desc: "DIRECT SRT", capsule: `${p}srt` },
+          { emoji: "🎥", name: "FilmSet", desc: "FILM COLLECTIONS", capsule: `${p}filmset` },
+        ]
+      });
+      return;
+    }
+    if (sub.includes('tool') || sub.includes('text') || sub === '6' || sub === '12') {
+      const toolsCapsules = [
+        "boom", "toqr", "qr", "fancy", "fullpp", "mute", "unmute",
+        "kick", "promote", "demote", "add", "link", "tagall", "hidetag",
+        "warn", "guess", "tourl", "tr", "sticker", "toimg", "tempmail",
+        "tod", "calc", "weather", "wiki", "quiz", "ttt", "currency",
+        "bmi", "passgen"
+      ];
+      await this.sendCategoryMenuCard(jid, msg, {
+        title: "TOOLS",
+        theme: "purple",
+        icon: "🛠️",
+        forceClassic: classicModeFlag,
+        cards: toolsCapsules.map((c) => ({
+          emoji: "🛠️",
+          name: c.toUpperCase(),
+          desc: c.toUpperCase(),
+          capsule: `${p}${c}`,
+        }))
+      });
+      return;
+    }
+    if (sub.includes('group') || sub.includes('admin') || sub === '7') {
       await this.sendGroupMenuCard(jid, msg, classicModeFlag);
       return;
     }
-    if (sub.includes('movie') || sub.includes('film') || sub === 'filmset' || sub === 'series') {
+    if (sub.includes('game') || sub === 'games') {
       await this.sendCategoryMenuCard(jid, msg, {
-        title: "MOVIES & TV MENU",
-        theme: "gold",
-        icon: "🎬",
-        forceClassic: classicModeFlag,
-        cards: MOVIES_CATALOG.map(c => ({ name: c.name, desc: c.desc, capsule: c.capsule }))
-      });
-      return;
-    }
-    if (sub.includes('music') || sub === 'song' || sub === '9') {
-      await this.sendCategoryMenuCard(jid, msg, {
-        title: "MUSIC & AUDIO MENU",
-        theme: "pink",
-        icon: "🎵",
-        forceClassic: classicModeFlag,
-        cards: MUSIC_CATALOG.map(c => ({ name: c.name, desc: c.desc, capsule: c.capsule }))
-      });
-      return;
-    }
-    if (sub.includes('game') || sub === '6' || sub === 'games') {
-      await this.sendCategoryMenuCard(jid, msg, {
-        title: "GAMES & FUN MENU",
+        title: "GAMES",
         theme: "green",
         icon: "🎮",
         forceClassic: classicModeFlag,
@@ -5510,9 +7257,19 @@ ${commandLines}
       });
       return;
     }
-    if (sub.includes('util') || sub.includes('math') || sub === '8') {
+    if (sub.includes('music') || sub === 'song') {
       await this.sendCategoryMenuCard(jid, msg, {
-        title: "UTILITIES & CONVERTERS MENU",
+        title: "MUSIC",
+        theme: "pink",
+        icon: "🎵",
+        forceClassic: classicModeFlag,
+        cards: MUSIC_CATALOG.map(c => ({ name: c.name, desc: c.desc, capsule: c.capsule }))
+      });
+      return;
+    }
+    if (sub.includes('util') || sub.includes('math') || sub === '9') {
+      await this.sendCategoryMenuCard(jid, msg, {
+        title: "UTILITIES",
         theme: "cyan",
         icon: "🧮",
         forceClassic: classicModeFlag,
@@ -5520,33 +7277,13 @@ ${commandLines}
       });
       return;
     }
-    if (sub.includes('text') || sub.includes('tool') || sub === '12') {
+    if (sub.includes('search') || sub === 'find' || sub === '10') {
       await this.sendCategoryMenuCard(jid, msg, {
-        title: "TEXT TOOLS MENU",
-        theme: "purple",
-        icon: "🛠️",
-        forceClassic: classicModeFlag,
-        cards: TEXT_TOOLS_CATALOG.slice(0, 24).map(c => ({ name: c.name, desc: c.desc, capsule: c.capsule }))
-      });
-      return;
-    }
-    if (sub.includes('search') || sub === 'find') {
-      await this.sendCategoryMenuCard(jid, msg, {
-        title: "SEARCH TOOLS MENU",
+        title: "SEARCH",
         theme: "blue",
         icon: "🔎",
         forceClassic: classicModeFlag,
         cards: SEARCH_CATALOG.map(c => ({ name: c.name, desc: c.desc, capsule: c.capsule }))
-      });
-      return;
-    }
-    if (sub.includes('system') || sub.includes('bot') || sub === 'sys') {
-      await this.sendCategoryMenuCard(jid, msg, {
-        title: "SYSTEM & BOT CONTROLS",
-        theme: "gold",
-        icon: "⚙️",
-        forceClassic: classicModeFlag,
-        cards: SYSTEM_CATALOG.map(c => ({ name: c.name, desc: c.desc, capsule: c.capsule }))
       });
       return;
     }
@@ -5578,90 +7315,109 @@ ${commandLines}
       }
     }
 
-    // 2. Smart Auto-Detect Clean Text Menu for iOS / Web / Desktop / .textmenu
+    const cleanBotTitle = botName.toUpperCase();
     const detectedDevice = this.detectClientDevice(msg);
-    this.classicMenuContext.set(jid, Date.now());
-    this.addLog("INFO", `📱 [CLASSIC TEXT MENU] Delivering Clean Text Menu (${detectedDevice}) to ${senderNumber}`);
+    const botModeUpper = (this.state.config.mode || "public").toUpperCase();
+    const uptimeDisplay = this.formatUptime();
+    const latencyDisplay = `${Math.max(1, Number(this.state.lastPingMs) || 12)}ms`;
+    const platformLabel = process.platform === "linux" ? "Linux" : process.platform;
 
-    const userName = (msg?.pushName && String(msg.pushName).trim()) || this.getConnectedUserName() || "User";
-    const { dateStr, timeStr } = this.getSriLankaDateTime();
-    const styledBotName = this.toUnicodeBold(botName.toUpperCase());
+    const buildMasterMenuText = (includeTextCategories: boolean) => {
+      const baseText = `┌───〔 ${cleanBotTitle} 〕───➤
+│❍ 👑 *Owner* : Yashi
+│❍ ⚙️ *Mode* : ${botModeUpper}
+│❍ 🔣 *Prefix* : ${p}
+│❍ 📚 *Commands* : 148
+└────────────────────➤
+┌───〔 SYSTEM STATS 〕───➤
+│❍ ⏱️ *Uptime* : ${uptimeDisplay}
+│❍ 🚀 *Latency* : ${latencyDisplay}
+│❍ 💻 *Platform* : ${platformLabel}
+│❍ 🤖 *Version* : 1.0.2
+└────────────────────➤
 
-    const masterMenu = `╭━━━━『 👑 ${styledBotName} 』━━━━╮
-│ 👋 *ආයුබෝවන්, ${userName}!*
-│ 📅 *Date:* ${dateStr}  •  ⏰ ${timeStr}
-│ ⚡ *Uptime:* ${this.formatUptime()}  •  💎 *Plan:* ${plan}
-│ 📱 *Mode:* ${detectedDevice.toUpperCase()} (Clean Text Edition)
-╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯
+🔻 SELECT CATEGORY BELLOW`;
 
-╭─── ✦ 📂 ${this.toUnicodeBold("COMMAND DIRECTORY")} ✦ ───╮
-│  _${this.toUnicodeBold("Reply")} with a number (*1–10*) to open:_
-│
-│  1️⃣ 📥 *Downloads & Media*
-│     └ \`${p}song\`, \`${p}video\`, \`${p}tt\`, \`${p}fb\`
-│  2️⃣ 🤖 *AI Intelligence*
-│     └ \`${p}ai\`, \`${p}imagine\`, \`${p}translate\`
-│  3️⃣ 🎬 *Cinema & Movies*
-│     └ \`${p}film\`, \`${p}sub\`, \`${p}cineru\`
-│  4️⃣ 👥 *Group Management*
-│     └ \`${p}tagall\`, \`${p}kick\`, \`${p}antilink\`
-│  5️⃣ 🎮 *Games & Fun*
-│     └ \`${p}quiz\`, \`${p}roll\`, \`${p}slot\`, \`${p}ttt\`
-│  6️⃣ 🎵 *Music & Audio*
-│     └ \`${p}play\`, \`${p}lyrics\`, \`${p}shazam\`
-│  7️⃣ 🛠️ *Tools & Stickers*
-│     └ \`${p}sticker\`, \`${p}ss\` (Sound), \`${p}ocr\`, \`${p}qr\`
-│  8️⃣ ⚙️ *System & Controls*
-│     └ \`${p}ping\`, \`${p}alive\`, \`${p}owner\`
-│  9️⃣ 🧮 *Utilities & Daily*
-│     └ \`${p}calc\`, \`${p}weather\`, \`${p}currency\`
-│  🔟 🔎 *Search Engine*
-│     └ \`${p}ytsearch\`, \`${p}img\`, \`${p}wiki\`
-╰─────────────────────────────╯
+      if (!includeTextCategories) return baseText;
 
-╭─── ✦ ⚡ ${this.toUnicodeBold("QUICK TIPS")} ✦ ───╮
-│ • *1–10* අංකය පමණක් Reply කර Category බලන්න.
-│ • \`${p}song <නම>\` / \`${p}film <නම>\` කෙලින්ම යවන්න.
-│ • මෙනුවට ආපසු ඒමට *0* හෝ \`${p}menu\` යවන්න.
-╰─────────────────────────────╯
+      return `${baseText}
+┌───〔 📂 CATEGORIES 〕───➤
+│ 1️⃣ 📥 DOWNLOAD   • ${p}menu dl
+│ 2️⃣ 🎨 LOGO       • ${p}menu logo
+│ 3️⃣ 🎯 MAIN       • ${p}menu main
+│ 4️⃣ 🧿 MEDIA      • ${p}menu media
+│ 5️⃣ 🎥 MOVIE      • ${p}menu movie
+│ 6️⃣ 🛠️ TOOLS      • ${p}menu tools
+└────────────────────➤
+💡 *1–6* Reply කරන්න • *${p}btn on* (Buttons)
+© ${cleanBotTitle}`;
+    };
 
-📢 *Channel:* ${WHATSAPP_CHANNEL_URL}
-> © ${styledBotName} • 𝟐𝟒/𝟕 𝐓𝐄𝐗𝐓 𝐄𝐃𝐈𝐓𝐈𝐎𝐍`;
+    // 1B. Dedicated Interactive WhatsApp Button System (6 stacked quick_reply buttons + top logo banner)
+    if (useButtonUi && this.sock) {
+      const buttonMenuText = buildMasterMenuText(false);
 
-    if (!useHtmlUi) {
-      await this.reply(jid, msg, masterMenu);
-      return;
+      const menuBtnBase = {
+        text: buttonMenuText,
+        footer: `© ${cleanBotTitle}`,
+        buttons: [
+          { buttonId: `${p}menu dl`, buttonText: { displayText: "📥 DOWNLOAD" } },
+          { buttonId: `${p}menu logo`, buttonText: { displayText: "🎨 LOGO" } },
+          { buttonId: `${p}menu main`, buttonText: { displayText: "🎯 MAIN" } },
+          { buttonId: `${p}menu media`, buttonText: { displayText: "🧿 MEDIA" } },
+          { buttonId: `${p}menu movie`, buttonText: { displayText: "🎥 MOVIE" } },
+          { buttonId: `${p}menu tools`, buttonText: { displayText: "🛠️ TOOLS" } },
+        ],
+      };
+      const sendOpts = { quoted: msg, onSentMessage: (m: any) => this.cacheMessage(m) };
+
+      try {
+        let logoBuffer: Buffer | null = null;
+        try {
+          logoBuffer = await this.getLogoBuffer();
+        } catch {}
+
+        await sendButtons(
+          this.sock,
+          jid,
+          logoBuffer ? { ...menuBtnBase, image: logoBuffer } : menuBtnBase,
+          sendOpts
+        );
+        this.classicMenuContext.set(jid, Date.now());
+        this.addLog("INFO", `🔘 [BUTTON MASTER MENU] Delivered interactive 6-button menu with logo to ${senderNumber}`);
+        return;
+      } catch (btnErr: any) {
+        try {
+          await sendButtons(this.sock, jid, menuBtnBase, sendOpts);
+          this.classicMenuContext.set(jid, Date.now());
+          this.addLog("INFO", `🔘 [BUTTON MASTER MENU] Delivered interactive 6-button menu to ${senderNumber}`);
+          return;
+        } catch (btnErr2: any) {
+          this.addLog("WARN", `[BUTTON MASTER MENU] NativeFlow delivery notice: ${btnErr2?.message || btnErr?.message}, falling back to text menu.`);
+        }
+      }
     }
+
+    // 2. Clean Text Menu WITH top logo banner image (iOS / Web / Desktop / .textmenu / default text mode)
+    this.classicMenuContext.set(jid, Date.now());
+    this.addLog("INFO", `📱 [MINI BOT MENU] Delivering Logo + Boxed Menu (${detectedDevice}) to ${senderNumber}`);
+
+    const masterMenu = buildMasterMenuText(true);
 
     if (this.sock) {
       try {
-        const masterBannerPng = await generateMenuCardPng({
-          title: `${botName.toUpperCase()} MENU`,
-          subtitle: `REPLY 1 - 10 TO OPEN ANY CATEGORY`,
-          theme: 'purple',
-          icon: '👑',
-          footer: `UNIVERSAL CLASSIC MENU • YASHI HALLS`,
-          cards: [
-            { name: "1. DOWNLOADS", desc: "SONG, VIDEO, TIKTOK, FB, APK", capsule: `${p}menu dl` },
-            { name: "2. AI SMART", desc: "GEMINI AI, IMAGINE, TRANSLATE", capsule: `${p}menu ai` },
-            { name: "3. MOVIES & TV", desc: "SINHALA SUB & DUBBED FILMS", capsule: `${p}menu movies` },
-            { name: "4. GROUP ADMIN", desc: "TAGALL, KICK, MUTE, ANTILINK", capsule: `${p}menu group` },
-            { name: "5. GAMES & FUN", desc: "QUIZ, SLOT, ROLL, TICTACTOE", capsule: `${p}menu games` },
-            { name: "6. MUSIC AUDIO", desc: "PLAY, LYRICS, SHAZAM, AUDIO", capsule: `${p}menu music` },
-            { name: "7. TEXT TOOLS", desc: "STICKER, OCR, QR & FONTS", capsule: `${p}menu tools` },
-            { name: "8. SYSTEM BOT", desc: "PING, ALIVE, OWNER, SETTINGS", capsule: `${p}menu sys` },
-          ],
-        });
+        let logoBuffer: Buffer | null = null;
+        try {
+          logoBuffer = await this.getLogoBuffer();
+        } catch {}
 
-        await this.sock.sendMessage(
-          jid,
-          {
-            image: masterBannerPng,
-            caption: masterMenu,
-          },
-          { quoted: msg }
-        );
-        return;
+        if (logoBuffer) {
+          await sendFastImageCaption(this.sock, jid, logoBuffer, masterMenu, {
+            quoted: msg,
+            onSentMessage: (m: any) => this.cacheMessage(m),
+          });
+          return;
+        }
       } catch (err: any) {
         console.warn('[CLASSIC MASTER MENU] Image send notice:', err?.message || err);
       }
@@ -5713,13 +7469,54 @@ ${commandLines}
       }
     }
 
-    // Universal text panel for iOS / Web / Desktop / Classic Mode
     const p = cfg.prefix || '.';
-    await this.reply(
-      jid,
-      msg,
-      `⚙️ *${(cfg.botName || 'YASHI HALLS').toUpperCase()} • CONFIGURATION PANEL* ⚙️\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🤖 *Bot Mode:* ${cfg.mode === 'private' ? '🔒 PRIVATE' : '🟢 PUBLIC'}\n🏷️ *Bot Name:* ${cfg.botName}\n⌨️ *Prefix:* [ ${p} ]\n💬 *Auto-Reply:* ${cfg.smartAutoReply ? '🟢 ON' : '🔴 OFF'}\n🛡️ *Anti-Link:* ${cfg.antiLink ? '🟢 ON' : '🔴 OFF'}\n⚡ *Channel Auto-React:* ${cfg.channelAutoReact ? '🟢 ON' : '🔴 OFF'}\n🎙️ *Voice Auto-Reply:* ${cfg.voiceAutoReplyEnabled ? '🟢 ON' : '🔴 OFF'}\n👀 *Read Status:* ${cfg.autoReadStatus ? '🟢 ON' : '🔴 OFF'}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_Use ${p}botname, ${p}prefix, ${p}public, ${p}private, ${p}autoreply on/off to update._\n> ⚡ *ＰＯＷＥＲＥＤ  ＢＹ   ＹＡＳＨＩ   ＨＡＬＬＳ*`
-    );
+    const menuStyleLabel = (cfg.menuStyle || 'ui').toUpperCase();
+    const dlTextLabel = cfg.downloadTextEnabled !== false ? '🟢 ON' : '🔴 OFF';
+    const settingsText = `⚙️ *${(cfg.botName || 'YASHI HALLS').toUpperCase()} • CONFIGURATION PANEL* ⚙️\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🤖 *Bot Mode:* ${cfg.mode === 'private' ? '🔒 PRIVATE' : '🟢 PUBLIC'}\n🎨 *Menu System:* ${menuStyleLabel} (UI / BUTTON / TEXT)\n📝 *Download Text:* ${dlTextLabel}\n🏷️ *Bot Name:* ${cfg.botName}\n⌨️ *Prefix:* [ ${p} ]\n💬 *Auto-Reply:* ${cfg.smartAutoReply ? '🟢 ON' : '🔴 OFF'}\n🎙️ *Voice Auto-Reply:* ${cfg.voiceAutoReplyEnabled ? '🟢 ON' : '🔴 OFF'}\n⚡ *Channel Auto-React:* ${cfg.channelAutoReact ? '🟢 ON' : '🔴 OFF'}\n👀 *Read Status:* ${cfg.autoReadStatus ? '🟢 ON' : '🔴 OFF'}\n💖 *Status React:* ${cfg.autoStatusReact ? '🟢 ON' : '🔴 OFF'}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🚨 *Anti-Delete:* ${cfg.antiDeleteEnabled ? `🟢 ON (${(cfg.antiDeleteTarget || 'owner').toUpperCase()})` : '🔴 OFF'}\n🔓 *Anti View-Once:* ${cfg.antiViewOnceEnabled ? `🟢 ON${cfg.autoCaptureViewOnce ? ' (AUTO)' : ''}` : '🔴 OFF'}\n✏️ *Anti-Edit:* ${cfg.antiEditEnabled ? '🟢 ON' : '🔴 OFF'}\n🛡️ *Anti-Link:* ${cfg.antiLink ? '🟢 ON' : '🔴 OFF'}\n⚡ *Anti-Spam:* ${cfg.antiSpam ? '🟢 ON' : '🔴 OFF'}\n🤬 *Anti-Bad Word:* ${cfg.antiBadWord ? '🟢 ON' : '🔴 OFF'}\n🚫 *Anti-Fake:* ${cfg.antiFake ? `🟢 ON (${cfg.antiFakeAllowedCodes || '94'})` : '🔴 OFF'}\n📵 *Auto-Block Calls:* ${cfg.autoBlockRepeatCallers ? '🟢 ON' : '🔴 OFF'}\n👻 *Ghost Mode:* ${cfg.ghostMode ? '🟢 ON' : '🔴 OFF'}\n⌨️ *Auto-Typing:* ${cfg.autoTyping ? '🟢 ON' : '🔴 OFF'} | 🎙️ *Rec:* ${cfg.autoRecording ? '🟢 ON' : '🔴 OFF'}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_Manage all toggles in Dashboard → Settings or via commands._\n> ⚡ *ＰＯＷＥＲＥＤ  ＢＹ   ＹＡＳＨＩ   ＨＡＬＬＳ*`;
+
+    if (this.isButtonMenuMode(msg, jid) && this.sock) {
+      try {
+        await sendButtons(
+          this.sock,
+          jid,
+          {
+            title: `⚙️ ${(cfg.botName || 'YASHI HALLS').toUpperCase()} • SETTINGS`,
+            text: settingsText,
+            footer: `🔘 BUTTON SETTINGS • POWERED BY YASHI HALLS`,
+            buttonText: "⚙️ QUICK CONFIG ACTIONS",
+            sections: [
+              {
+                title: "🎛️ MENU & DISPLAY MODES",
+                rows: [
+                  { id: `btn_mode_button`, title: "🔘 Switch to Button System", description: "Enable interactive WhatsApp buttons" },
+                  { id: `btn_mode_ui`, title: "🎨 Switch to UI App System", description: "Enable Android HTML App cards" },
+                  { id: `btn_mode_text`, title: "📝 Switch to Clean Text", description: "Enable classic clean text menu" },
+                  { id: `btn_dltext_toggle`, title: `📝 Download Text (${dlTextLabel})`, description: "Toggle download text status updates" },
+                ],
+              },
+              {
+                title: "🛡️ BOT & SECURITY CONTROLS",
+                rows: [
+                  { id: `${p}${cfg.mode === 'private' ? 'public' : 'private'}`, title: `🤖 Switch Bot to ${cfg.mode === 'private' ? 'PUBLIC' : 'PRIVATE'}`, description: "Toggle public or owner-only access" },
+                  { id: `${p}autoreply`, title: "💬 Toggle Smart Auto-Reply", description: "Enable/disable auto text replies" },
+                  { id: `${p}voicereply`, title: "🎙️ Toggle Voice Auto-Reply", description: "Enable/disable PTT voice replies" },
+                  { id: `${p}channelreact`, title: "⚡ Toggle Channel Auto-React", description: "Enable/disable channel emoji reactions" },
+                ],
+              },
+            ],
+            buttons: [
+              { buttonId: `${p}btn`, buttonText: { displayText: "🎛️ Menu Modes" } },
+              { buttonId: `${p}menu`, buttonText: { displayText: "📋 Main Menu" } },
+            ],
+          },
+          { quoted: msg }
+        );
+        return;
+      } catch {}
+    }
+
+    // Universal text panel for iOS / Web / Desktop / Classic Mode
+    await this.reply(jid, msg, settingsText);
   }
 
   /**
@@ -5753,6 +7550,12 @@ ${commandLines}
       if (updates.mode === 'public' || updates.mode === 'private') {
         safeUpdates.mode = updates.mode;
       }
+      if (updates.menuStyle === 'ui' || updates.menuStyle === 'button' || updates.menuStyle === 'text') {
+        safeUpdates.menuStyle = updates.menuStyle;
+      }
+      if (typeof updates.downloadTextEnabled === 'boolean') {
+        safeUpdates.downloadTextEnabled = updates.downloadTextEnabled;
+      }
       if (typeof updates.smartAutoReply === 'boolean') {
         safeUpdates.smartAutoReply = updates.smartAutoReply;
       }
@@ -5762,7 +7565,7 @@ ${commandLines}
       if (typeof updates.antiLink === 'boolean' && this.isProUnlocked()) {
         safeUpdates.antiLink = updates.antiLink;
       }
-      if (typeof updates.antiSpam === 'boolean' && this.isProUnlocked()) {
+      if (typeof updates.antiSpam === 'boolean') {
         safeUpdates.antiSpam = updates.antiSpam;
       }
       if (typeof updates.channelAutoReact === 'boolean') {
@@ -5955,7 +7758,7 @@ ${commandLines}
       }
     }
 
-    // Fallback / Clean Text message for iOS / PC
+    // Fallback / Button / Clean Text message
     const fallback = `*👑 ${botName} • CONNECTED 👑*
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 🟢 *Status:* ONLINE & ACTIVE 24/7 ✅
@@ -5965,6 +7768,27 @@ ${commandLines}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 💡 Use *${p}menu* to view all commands.
 > ⚡ *ＰＯＷＥＲＥＤ  ＢＹ   ＹＡＳＨＩ   ＨＡＬＬＳ*`;
+
+    if (this.isButtonMenuMode(msg, jid) && this.sock) {
+      try {
+        await sendButtons(
+          this.sock,
+          jid,
+          {
+            title: `👑 ${botName.toUpperCase()} • CONNECTED`,
+            text: fallback,
+            footer: `🔘 BUTTON SYSTEM • POWERED BY YASHI HALLS`,
+            buttons: [
+              { buttonId: `${p}btnmenu`, buttonText: { displayText: "📋 Button Menu" } },
+              { buttonId: `${p}ui on`, buttonText: { displayText: "🎨 Switch to UI" } },
+              { buttonId: `${p}ping`, buttonText: { displayText: "⚡ Speed Ping" } },
+            ],
+          },
+          { quoted: msg }
+        );
+        return;
+      } catch {}
+    }
     await this.reply(jid, msg, fallback);
   }
 
@@ -6835,22 +8659,45 @@ _POWERED BY YASHI HALLS 24/7 CLOUD ENGINE_ ⚡`.trim();
       }
     }
 
-    // Fallback to text message only if HTML card could not be dispatched
+    // Fallback / Button Mode / MINI BOT Text Speed Test
     if (!sentCard) {
-      const pingText = `*${cleanBotName}* </>
-〔 *${this.state.config.botName || "YASHI"}-${plan}* 〕―➤
-⚡ *LATENCY:* 0Ms
-⏱ *UPTIME:* ${formattedUptime}
-🏎️ *SPEED:* 0.000s (ULTRA FAST ⚡)
-🟢 *STATUS:* 24/7 NON-STOP ONLINE
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-_POWERED BY YASHI HALLS ENGINE_ ⚡`.trim();
+      const startNs = Date.now();
+      const pingText = `╭━━━『 ${cleanBotName} SPEED 』━━━╮
+│
+│ ◈ Response: ⚡ ${Math.max(1, Date.now() - startNs)}ms
+│ ◈ Status: ✅ Online (24/7)
+│ ◈ Server: 📡 Active
+│ ◈ Uptime: ⏱️ ${formattedUptime}
+│ ◈ Plan: 💎 ${plan}
+│
+╰━━━━━━━━━━━━━━━━━━╯
+© ${cleanBotName} • MINI BOT`;
+      if (this.isButtonMenuMode(msg, jid) && this.sock) {
+        try {
+          await sendButtons(
+            this.sock,
+            jid,
+            {
+              title: `⚡ ${cleanBotName} • SPEED`,
+              text: pingText,
+              footer: `© ${cleanBotName} • MINI BOT`,
+              buttons: [
+                { buttonId: `${p}menu`, buttonText: { displayText: "📋 Open Menu" } },
+                { buttonId: `${p}ping`, buttonText: { displayText: "🔄 Refresh Ping" } },
+                { buttonId: `${p}info`, buttonText: { displayText: "ℹ️ Bot Info" } },
+              ],
+            },
+            { quoted: msg }
+          );
+          return;
+        } catch {}
+      }
       await this.reply(jid, msg, pingText);
     }
   }async cmdOwner(jid,msg){const p=this.state.config.prefix;const text=`
 \u{1F451} *BOT OWNER PROFILE*
 \u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501
-\u{1F464} *Name:* Sawrika Suraj
+\u{1F464} *Name:* Yashi
 \u{1F4DE} *WhatsApp:* +${this.state.config.ownerNumber} (0740712934)
 \u{1F310} *Cloud:* YASHI HALLS Platform
 \u{1F4AC} *Channel:* ${WHATSAPP_CHANNEL_URL}
@@ -6881,10 +8728,13 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
 
     this.state.quotas.mediaRequestsUsed++;
     this.addLog("INFO", `Audio stream requested for: "${cleanQuery}" from ${jid}`);
-    await this.sock?.sendMessage(jid, { react: { text: "🎵", key: msg.key } }).catch(() => {});
+    void this.sock?.sendMessage(jid, { react: { text: "🎵", key: msg.key } }).catch(() => {});
 
-    // Quick cover & title lookup
+    // Start resolving the actual audio download IMMEDIATELY in parallel with preview & status notice
+    const audioPromise = resolveSongAudio(cleanQuery);
+
     const useUiCards = this.isUiMenuSupported(msg, jid);
+    const wantTextStatus = this.shouldSendDownloadText(useUiCards);
     const preview = await previewSongInfo(cleanQuery).catch(() => ({ title: cleanQuery, thumbnailUrl: undefined }));
     const songTitle = preview?.title || cleanQuery;
 
@@ -6945,7 +8795,7 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
       }
     }
 
-    if (!useUiCards) {
+    if (wantTextStatus) {
       textStatusKey = await this.sendPlainTextStatus(
         jid,
         msg,
@@ -6963,7 +8813,7 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
     }
 
     try {
-      const audioResult = await resolveSongAudio(cleanQuery);
+      const audioResult = await audioPromise;
       if (audioResult.success && audioResult.buffer) {
         const fileSizeMb = (audioResult.buffer.length / 1024 / 1024).toFixed(2);
         const resolvedTitle = audioResult.title || songTitle;
@@ -6987,7 +8837,8 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
             title: "🚀 SENDING MP3",
             height: 215,
           }).catch(() => {});
-        } else if (!useUiCards && textStatusKey) {
+        }
+        if (wantTextStatus && textStatusKey) {
           await this.editPlainTextStatus(
             jid,
             textStatusKey,
@@ -7010,7 +8861,8 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
           audioResult.fileName || `${resolvedTitle}.mp3`,
           resolvedTitle,
           audioResult.thumbnailUrl,
-          audioResult.sourceUrl
+          audioResult.sourceUrl,
+          audioResult.mimeType
         );
 
         if (isSent) {
@@ -7035,7 +8887,7 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
             }).catch(() => {});
           }
           await this.sock?.sendMessage(jid, { react: { text: "✅", key: msg.key } }).catch(() => {});
-          if (!useUiCards) {
+          if (wantTextStatus) {
             const doneText = this.formatDownloadStatusText({
               icon: "🎶",
               platform: "MUSIC",
@@ -7066,7 +8918,8 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
               height: 215,
             });
             await editHtmlApp(this.sock, jid, dlCardMsgId, errMarkup, { title: "❌ SEND FAILED", height: 215 }).catch(() => {});
-          } else if (!useUiCards && textStatusKey) {
+          }
+          if (wantTextStatus && textStatusKey) {
             await this.editPlainTextStatus(
               jid,
               textStatusKey,
@@ -7096,7 +8949,8 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
             height: 215,
           });
           await editHtmlApp(this.sock, jid, dlCardMsgId, errMarkup, { title: "❌ DOWNLOAD FAILED", height: 215 }).catch(() => {});
-        } else {
+        }
+        if (wantTextStatus || !dlCardMsgId) {
           const failText = this.formatDownloadStatusText({
             icon: "🎵",
             platform: "MUSIC",
@@ -7104,7 +8958,7 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
             status: "ERROR",
             detailLine: `⚠️ ${audioResult.error || `Could not find an available audio stream for "${cleanQuery}".`}`,
           });
-          const edited = !useUiCards && textStatusKey ? await this.editPlainTextStatus(jid, textStatusKey, failText) : false;
+          const edited = textStatusKey ? await this.editPlainTextStatus(jid, textStatusKey, failText) : false;
           if (!edited) {
             await this.reply(jid, msg, failText);
           }
@@ -7124,7 +8978,8 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
           height: 215,
         });
         await editHtmlApp(this.sock, jid, dlCardMsgId, errMarkup, { title: "❌ DOWNLOAD FAILED", height: 215 }).catch(() => {});
-      } else if (!useUiCards && textStatusKey) {
+      }
+      if (wantTextStatus && textStatusKey) {
         await this.editPlainTextStatus(
           jid,
           textStatusKey,
@@ -7153,6 +9008,8 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
     const { cleanQuery, quality } = extractMediaQualityFlag(rawArgs || "");
     const upperPlatform = platformLabel.toUpperCase();
     const useUiCards = this.isUiMenuSupported(msg, jid);
+    const isButtonMode = this.isButtonMenuMode(msg, jid);
+    const wantTextStatus = this.shouldSendDownloadText(useUiCards);
 
     const platformIcon =
       upperPlatform.includes("TIKTOK")
@@ -7185,13 +9042,16 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
 
     this.state.quotas.mediaRequestsUsed++;
 
-    // STEP 1: No quality selected yet -> Card 1 on Android; Clean Text Choice on iOS / PC
+    // STEP 1: No quality selected yet -> Card 1 on UI Mode; Interactive Buttons on Button Mode; Clean Text Choice otherwise
     if (!quality) {
-      await this.sock?.sendMessage(jid, { react: { text: platformIcon === "𝕏" ? "⚡" : platformIcon, key: msg.key } }).catch(() => {});
-      const preview = await previewMediaForCard(cleanQuery, platformLabel).catch(() => ({
-        title: `${platformLabel} Video`,
-        platform: platformLabel,
-      }));
+      void this.sock?.sendMessage(jid, { react: { text: platformIcon === "𝕏" ? "⚡" : platformIcon, key: msg.key } }).catch(() => {});
+      const preview = await previewMediaForCard(cleanQuery, platformLabel).catch(
+        () =>
+          ({
+            title: `${platformLabel} Video`,
+            platform: platformLabel,
+          }) as any
+      );
       const displayTitle = preview.title || `${platformLabel} Video`;
 
       const safeCmdQuery = cleanQuery.length > 90 ? cleanQuery : displayTitle;
@@ -7259,6 +9119,34 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
         } catch {}
       }
 
+      if (!sentDetailsCard && isButtonMode && this.sock) {
+        const btnBody = `${platformIcon} *${displayTitle}*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n⏱️ *Duration:* ${preview.duration || "HD Video"} | 👤 *Channel:* ${preview.author || platformLabel}\n\n👇 *පහත Buttons Tap කර කෙලින්ම Quality එක තෝරා Download කරන්න:*`;
+        const btnPayload = {
+          title: `${platformIcon} ${upperPlatform} DOWNLOADER`,
+          text: btnBody,
+          footer: `⚡ ${botName.toUpperCase()} • BUTTON SYSTEM`,
+          buttons: [
+            { buttonId: opt1Cmd, buttonText: { displayText: `📥 SD 480p (${preview.sdSize || "Fast"})` } },
+            { buttonId: opt2Cmd, buttonText: { displayText: `📥 HD 720p (${preview.hdSize || "HD"})` } },
+            { buttonId: `${p}${cmdAlias} ${cmdQueryArg} mp3`, buttonText: { displayText: "🎵 MP3 Audio" } },
+          ],
+        };
+        try {
+          await sendButtons(
+            this.sock,
+            jid,
+            preview.thumbnailUrl ? { ...btnPayload, image: { url: preview.thumbnailUrl } } : btnPayload,
+            { quoted: msg }
+          );
+          sentDetailsCard = true;
+        } catch {
+          try {
+            await sendButtons(this.sock, jid, btnPayload, { quoted: msg });
+            sentDetailsCard = true;
+          } catch {}
+        }
+      }
+
       if (!sentDetailsCard) {
         await this.reply(
           jid,
@@ -7269,11 +9157,12 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
       return;
     }
 
-    // STEP 2: Quality Selected -> Card 2 on Android; Clean Text Status on iOS / PC
+    // STEP 2: Quality Selected -> Start resolveVideo IMMEDIATELY in parallel with status notice
     const prevChoice = this.pendingMediaChoices.get(jid);
     const cardDisplayTitle = prevChoice?.title || cleanQuery;
     this.pendingMediaChoices.delete(jid);
-    await this.sock?.sendMessage(jid, { react: { text: "⏳", key: msg.key } }).catch(() => {});
+    void this.sock?.sendMessage(jid, { react: { text: "⏳", key: msg.key } }).catch(() => {});
+    const videoPromise = resolveVideo(cleanQuery, quality);
 
     const qualityBadge = quality === "mp3" ? "320kbps MP3" : quality === "720p" ? "HD 720p MP4" : "SD 480p MP4";
     let dlCardMsgId: string | null = null;
@@ -7306,7 +9195,7 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
       } catch {}
     }
 
-    if (!useUiCards) {
+    if (wantTextStatus) {
       textStatusKey = await this.sendPlainTextStatus(
         jid,
         msg,
@@ -7324,7 +9213,7 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
     }
 
     try {
-      const vidRes = await resolveVideo(cleanQuery, quality);
+      const vidRes = await videoPromise;
       if (!vidRes.success || (!vidRes.buffer && !vidRes.videoUrl)) {
         if (useUiCards && dlCardMsgId && this.sock) {
           const errMarkup = generateFilmDownloadCardHtml({
@@ -7339,7 +9228,8 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
             height: 215,
           });
           await editHtmlApp(this.sock, jid, dlCardMsgId, errMarkup, { title: "❌ DOWNLOAD FAILED", height: 215 }).catch(() => {});
-        } else {
+        }
+        if (wantTextStatus || !dlCardMsgId) {
           const failText = this.formatDownloadStatusText({
             icon: platformIcon,
             platform: upperPlatform,
@@ -7348,7 +9238,7 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
             quality: qualityBadge,
             detailLine: `⚠️ ${vidRes.error || "Video stream unavailable right now."}`,
           });
-          const edited = !useUiCards && textStatusKey ? await this.editPlainTextStatus(jid, textStatusKey, failText) : false;
+          const edited = textStatusKey ? await this.editPlainTextStatus(jid, textStatusKey, failText) : false;
           if (!edited) {
             await this.reply(jid, msg, failText);
           }
@@ -7393,7 +9283,8 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
             height: 215,
           });
           await editHtmlApp(this.sock, jid, dlCardMsgId, upMarkup, { title: "🚀 UPLOADING TO CHAT", height: 215 }).catch(() => {});
-        } else if (!useUiCards && textStatusKey) {
+        }
+        if (wantTextStatus && textStatusKey) {
           await this.editPlainTextStatus(
             jid,
             textStatusKey,
@@ -7461,7 +9352,8 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
             height: 215,
           });
           await editHtmlApp(this.sock, jid, dlCardMsgId, doneMarkup, { title: "✅ DOWNLOAD COMPLETED", height: 215 }).catch(() => {});
-        } else if (!useUiCards && textStatusKey) {
+        }
+        if (wantTextStatus && textStatusKey) {
           await this.editPlainTextStatus(
             jid,
             textStatusKey,
@@ -7498,7 +9390,8 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
           height: 215,
         });
         await editHtmlApp(this.sock, jid, dlCardMsgId, doneMarkup, { title: "✅ READY", height: 215 }).catch(() => {});
-      } else if (!useUiCards && textStatusKey) {
+      }
+      if (wantTextStatus && textStatusKey) {
         await this.editPlainTextStatus(
           jid,
           textStatusKey,
@@ -7530,7 +9423,8 @@ ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are 
           height: 215,
         });
         await editHtmlApp(this.sock, jid, dlCardMsgId, errMarkup, { title: "❌ DOWNLOAD FAILED", height: 215 }).catch(() => {});
-      } else if (!useUiCards && textStatusKey) {
+      }
+      if (wantTextStatus && textStatusKey) {
         await this.editPlainTextStatus(
           jid,
           textStatusKey,
@@ -7691,7 +9585,7 @@ ${imgResult.error||`Could not find an image for "${cleanQuery}". Please try anot
     }
 
     const { packName, author } = parsePackAndAuthor(args);
-    await this.sock.sendMessage(jid, { react: { text: preferSound ? "🔊" : "🎨", key: msg.key } }).catch(() => {});
+    void this.sock.sendMessage(jid, { react: { text: preferSound ? "🔊" : "🎨", key: msg.key } }).catch(() => {});
 
     try {
       if (media.type === "video") {
@@ -7830,9 +9724,10 @@ ${result.text}`)}
     }
 
     this.state.quotas.mediaRequestsUsed++;
-    await this.sock?.sendMessage(jid, { react: { text: "⚡", key: msg.key } }).catch(() => {});
+    void this.sock?.sendMessage(jid, { react: { text: "⚡", key: msg.key } }).catch(() => {});
 
     const useUiCards = this.isUiMenuSupported(msg, jid);
+    const wantTextStatus = this.shouldSendDownloadText(useUiCards);
     let dlCardMsgId: string | null = null;
     let textStatusKey: any = null;
     if (useUiCards && this.sock) {
@@ -7882,7 +9777,8 @@ ${result.text}`)}
           dlCardMsgId = cardRes.messageId;
         }
       } catch {}
-    } else if (!useUiCards) {
+    }
+    if (wantTextStatus) {
       textStatusKey = await this.sendPlainTextStatus(
         jid,
         msg,
@@ -7919,7 +9815,7 @@ ${result.text}`)}
       }
 
       const caption = `📱 *${appQuery.toUpperCase()} APK PACKAGE DOWNLOAD* 🚀\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n📦 *Package:* ${appQuery}\n🛡️ *Security:* VirusTotal & PlayProtect Verified\n⚡ *Status:* Ready for 1-Tap Installation\n🔗 *Direct Download:* ${directApkUrl}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n> ⚡ *ＰＯＷＥＲＥＤ  ＢＹ   ＹＡＳＨＩ   ＨＡＬＬＳ*`.trim();
-      if (!useUiCards && textStatusKey) {
+      if (textStatusKey) {
         const edited = await this.editPlainTextStatus(jid, textStatusKey, caption);
         if (!edited) {
           await this.reply(jid, msg, caption);
@@ -7941,9 +9837,10 @@ ${result.text}`)}
           height: 215,
         });
         await editHtmlApp(this.sock, jid, dlCardMsgId, errMarkup, { title: "❌ APK FAILED", height: 215 }).catch(() => {});
-      } else {
+      }
+      if (wantTextStatus || !dlCardMsgId) {
         const failText = `❌ APK package search failed for "${appQuery}".`;
-        const edited = !useUiCards && textStatusKey ? await this.editPlainTextStatus(jid, textStatusKey, failText) : false;
+        const edited = textStatusKey ? await this.editPlainTextStatus(jid, textStatusKey, failText) : false;
         if (!edited) {
           await this.reply(jid, msg, failText);
         }
@@ -7972,7 +9869,7 @@ ${query}`;const res=await askGemini(prompt);await this.reply(jid,msg,`\u{1F4BB} 
 ${res.text}`)}async cmdProImagine(jid,msg,prompt){if(!prompt){await this.reply(jid,msg,`\u{1F3A8} *YASHI HALLS PRO Concept Studio*
 Please describe the image concept you want to imagine.`);return}this.state.quotas.aiRequestsUsed++;const res=await askGemini(`Generate a vivid, photorealistic prompt description and visual aesthetic analysis for: "${prompt}". Include camera specs, lighting, and palette.`);await this.reply(jid,msg,`\u{1F3A8} *CONCEPT ART SPECS:*
 \u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501
-${res.text}`)}async cmdProOcr(jid,msg,description){await this.reply(jid,msg,`\u{1F50D} *[PRO OCR ENGINE]* Text recognition worker active. Reply to any image with *${this.state.config.prefix}ocr* to extract text automatically.`)}async cmdProAntiLink(jid,msg,isOwner,isGroup,state){if(!isGroup){await this.reply(jid,msg,"❌ Anti-Link can only be toggled inside a WhatsApp Group.");return}if(!isOwner){await this.reply(jid,msg,"❌ Only the bot owner can configure security features.");return}let enable:boolean;const lower=(state||"").toLowerCase().trim();if(lower==="on"||lower==="true"||lower==="enable"||lower==="kick"||lower==="1"){enable=true}else if(lower==="off"||lower==="false"||lower==="disable"||lower==="0"){enable=false}else{enable=!this.state.config.antiLink}this.updateConfig({antiLink:enable});this.addLog("INFO",`Anti-Link toggled to ${enable?"ENABLED (Kick Mode)":"DISABLED"}`);await this.reply(jid,msg,`🛡️ *ANTI-LINK SECURITY (ස්වයංක්‍රීය Link ඉවත් කිරීම)*: ${enable?"🟢 සක්‍රීයයි (ACTIVE - KICK MODE)":"🔴 අක්‍රීයයි (DISABLED)"}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${enable?"ගෘප් එකට අවසර නැති links දමන සාමාජිකයින්ගේ පණිවිඩය මකා දමා '3, 2, 1, Good byee! 👋' පවසා ක්ෂණිකව ගෘප් එකෙන් ඉවත් (Kick) කරනු ලැබේ.":"Link දැමීම සීමා නොකෙරේ."}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_Type *${this.state.config.prefix}antilink on/off* to toggle._`)}async cmdProAntiSpam(jid,msg,isOwner,state){if(!this.isProUnlocked()){await this.sendProRequiredReply(jid,msg,"antispam");return}if(!isOwner){await this.reply(jid,msg,"\u274C Only the bot owner can toggle Anti-Spam.");return}const lower=(state||"").toLowerCase().trim();const enable=lower==="on"||lower==="true"||lower==="enable"||lower==="1"?!0:lower==="off"||lower==="false"||lower==="disable"||lower==="0"?!1:!this.state.config.antiSpam;this.updateConfig({antiSpam:enable});this.addLog("INFO",`Anti-Spam set to ${enable?"ENABLED":"DISABLED"}`);await this.reply(jid,msg,`\u26A1 *ANTI-SPAM RATE DEFENSE:* ${enable?"\u{1F7E2} ACTIVE":"\u{1F534} DISABLED"}`)}async cmdProWarn(jid,msg,isGroup,args){if(!isGroup||!this.sock){await this.reply(jid,msg,"\u274C Warning command can only be used in groups.");return}const mentioned=msg.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0];if(!mentioned){await this.reply(jid,msg,`\u26A0\uFE0F Mention the user to warn!
+${res.text}`)}async cmdProOcr(jid,msg,description){await this.reply(jid,msg,`\u{1F50D} *[PRO OCR ENGINE]* Text recognition worker active. Reply to any image with *${this.state.config.prefix}ocr* to extract text automatically.`)}async cmdProAntiLink(jid,msg,isOwner,isGroup,state){if(!isGroup){await this.reply(jid,msg,"❌ Anti-Link can only be toggled inside a WhatsApp Group.");return}if(!isOwner){await this.reply(jid,msg,"❌ Only the bot owner can configure security features.");return}let enable:boolean;const lower=(state||"").toLowerCase().trim();if(lower==="on"||lower==="true"||lower==="enable"||lower==="kick"||lower==="1"){enable=true}else if(lower==="off"||lower==="false"||lower==="disable"||lower==="0"){enable=false}else{enable=!this.state.config.antiLink}this.updateConfig({antiLink:enable});this.addLog("INFO",`Anti-Link toggled to ${enable?"ENABLED (Kick Mode)":"DISABLED"}`);await this.reply(jid,msg,`🛡️ *ANTI-LINK SECURITY (ස්වයංක්‍රීය Link ඉවත් කිරීම)*: ${enable?"🟢 සක්‍රීයයි (ACTIVE - KICK MODE)":"🔴 අක්‍රීයයි (DISABLED)"}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${enable?"ගෘප් එකට අවසර නැති links දමන සාමාජිකයින්ගේ පණිවිඩය මකා දමා '3, 2, 1, Good byee! 👋' පවසා ක්ෂණිකව ගෘප් එකෙන් ඉවත් (Kick) කරනු ලැබේ.":"Link දැමීම සීමා නොකෙරේ."}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_Type *${this.state.config.prefix}antilink on/off* to toggle._`)}async cmdProAntiSpam(jid,msg,isOwner,state){if(!isOwner){await this.reply(jid,msg,"\u274C Only the bot owner can toggle Anti-Spam.");return}const lower=(state||"").toLowerCase().trim();const enable=lower==="on"||lower==="true"||lower==="enable"||lower==="1"?!0:lower==="off"||lower==="false"||lower==="disable"||lower==="0"?!1:!this.state.config.antiSpam;this.updateConfig({antiSpam:enable});this.addLog("INFO",`Anti-Spam set to ${enable?"ENABLED":"DISABLED"}`);await this.reply(jid,msg,`\u26A1 *ANTI-SPAM RATE DEFENSE:* ${enable?"\u{1F7E2} ACTIVE":"\u{1F534} DISABLED"}`)}async cmdProWarn(jid,msg,isGroup,args){if(!isGroup||!this.sock){await this.reply(jid,msg,"\u274C Warning command can only be used in groups.");return}const mentioned=msg.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0];if(!mentioned){await this.reply(jid,msg,`\u26A0\uFE0F Mention the user to warn!
 _Example: ${this.state.config.prefix}warn @user_`);return}if(!this.groupWarnings.has(jid)){this.groupWarnings.set(jid,new Map)}const groupMap=this.groupWarnings.get(jid);const current=(groupMap.get(mentioned)||0)+1;groupMap.set(mentioned,current);if(current>=3){await this.reply(jid,msg,`\u{1F6A8} *MAXIMUM WARNINGS REACHED (3/3)!* \u{1F6AB}
 @${mentioned.split("@")[0]} has accumulated 3 warnings and will now be removed from the group.`);try{await this.sock.groupParticipantsUpdate(jid,[mentioned],"remove")}catch(err){await this.reply(jid,msg,`\u274C Could not kick: Ensure bot has Admin rights.`)}groupMap.delete(mentioned)}else{await this.sock.sendMessage(jid,{text:`\u26A0\uFE0F *WARNING ISSUED!* [${current}/3]
 @${mentioned.split("@")[0]}, please follow group rules. At 3 warnings, you will be kicked automatically.`,mentions:[mentioned]},{quoted:msg})}}async cmdProViewWarns(jid,msg,isGroup){if(!isGroup)return;const groupMap=this.groupWarnings.get(jid);if(!groupMap||groupMap.size===0){await this.reply(jid,msg,"\u{1F7E2} No members currently have warnings in this group.");return}let text="\u{1F4CB} *ACTIVE GROUP WARNINGS:*\n\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n";for(const[user,count]of groupMap.entries()){text+=`\u2022 @${user.split("@")[0]}: *${count}/3* warnings
@@ -8039,7 +9936,7 @@ _Sent to all connected group channels._`)}async cmdVoiceTrans(jid, msg, lang) {
       );
       return;
     }
-    await this.sock?.sendMessage(jid, { react: { text: "🎨", key: msg.key } }).catch(() => {});
+    void this.sock?.sendMessage(jid, { react: { text: "🎨", key: msg.key } }).catch(() => {});
     try {
       const imgRes = await resolveSearchImage(`${cleanPrompt} transparent PNG sticker isolated`);
       if (imgRes.success && imgRes.buffer && this.sock) {

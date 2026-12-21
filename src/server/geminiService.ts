@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 
 export interface ChatMemoryItem {
   senderName: string;
@@ -9,8 +9,13 @@ export interface ChatMemoryItem {
   isBot?: boolean;
 }
 
-const DEFAULT_MODEL = "gemini-4-hydrogen";
+// Fast primary model + reliable fallback on transient 429/503 spikes
+const FAST_MODEL = "gemini-3.5-flash-lite";
+const FALLBACK_MODEL = "gemini-helium";
 const TRANSCRIBE_MODEL = "gemini-3.5-transcribe";
+
+let cachedClient: GoogleGenAI | null = null;
+let cachedApiKey = "";
 
 function getApiKey(): string | null {
   const key = process.env.GEMINI_API_KEY;
@@ -23,7 +28,9 @@ function getApiKey(): string | null {
 function getClient(): GoogleGenAI | null {
   const apiKey = getApiKey();
   if (!apiKey) return null;
-  return new GoogleGenAI({
+  if (cachedClient && cachedApiKey === apiKey) return cachedClient;
+  cachedApiKey = apiKey;
+  cachedClient = new GoogleGenAI({
     apiKey,
     httpOptions: {
       headers: {
@@ -31,6 +38,7 @@ function getClient(): GoogleGenAI | null {
       },
     },
   });
+  return cachedClient;
 }
 
 function normalizeMimeType(mimeType: string | undefined, fallback: string): string {
@@ -38,6 +46,55 @@ function normalizeMimeType(mimeType: string | undefined, fallback: string): stri
   if (!base) return fallback;
   if (base === "audio/oga") return "audio/ogg";
   return base;
+}
+
+function extractInteractionText(interaction: any): string {
+  if (typeof interaction?.output_text === "string" && interaction.output_text.trim()) {
+    return interaction.output_text.trim();
+  }
+  if (Array.isArray(interaction?.outputs)) {
+    const joined = interaction.outputs
+      .filter((o: any) => o?.type === "text" && typeof o?.text === "string")
+      .map((o: any) => o.text)
+      .join("")
+      .trim();
+    if (joined) return joined;
+  }
+  return "";
+}
+
+async function runInteractionWithFallback(
+  ai: GoogleGenAI,
+  params: {
+    input: string | Array<any>;
+    systemInstruction?: string;
+    responseFormat?: any;
+    models?: string[];
+  }
+): Promise<string> {
+  const models = params.models || [FAST_MODEL, FALLBACK_MODEL];
+  let lastErr: any;
+  for (const model of models) {
+    try {
+      const payload: any = {
+        model,
+        input: params.input,
+        store: false,
+      };
+      if (params.systemInstruction) {
+        payload.system_instruction = params.systemInstruction;
+      }
+      if (params.responseFormat) {
+        payload.response_format = params.responseFormat;
+      }
+      const interaction = await ai.interactions.create(payload);
+      const out = extractInteractionText(interaction);
+      if (out) return out;
+    } catch (err: any) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error("No response generated from AI engine.");
 }
 
 function formatGeminiError(error: any): string {
@@ -71,17 +128,13 @@ export async function askGemini(prompt: string, context?: string): Promise<{ tex
       ? `You are YASHI HALLS, a smart and friendly WhatsApp Assistant powered by YASHI HALLS. Keep responses concise, clear, and easy to read on mobile. Context: ${context}`
       : "You are YASHI HALLS, an advanced WhatsApp bot assistant powered by YASHI HALLS. Keep responses helpful, well-formatted, and concise for chat.";
 
-    const response = await ai.models.generateContent({
-      model: DEFAULT_MODEL,
-      contents: prompt,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
+    const text = await runInteractionWithFallback(ai, {
+      input: prompt,
+      systemInstruction,
     });
 
     return {
-      text: (response.text || "").trim() || "No response generated from YASHI HALLS AI.",
+      text: text || "No response generated from YASHI HALLS AI.",
       success: true,
     };
   } catch (error: any) {
@@ -115,28 +168,17 @@ export async function analyzeAudioWithGemini(
       ? `User sent this audio note with note/caption: "${caption}". Listen carefully, understand what the user said in Sinhala, Singlish, or English, and reply helpfully and warmly in the same language.`
       : "Listen carefully to this WhatsApp voice message. First briefly mention what you understood, then give an accurate, warm, helpful reply in the user's language (Sinhala, Singlish, or English). Keep it concise and mobile-friendly.";
 
-    const response = await ai.models.generateContent({
-      model: DEFAULT_MODEL,
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: cleanMime,
-              data: base64Data,
-            },
-          },
-          { text: promptText },
-        ],
-      },
-      config: {
-        systemInstruction:
-          "You are YASHI HALLS, an advanced WhatsApp assistant with native audio listening capabilities. You accurately understand spoken Sinhala, Singlish, Tamil, and English voice notes and respond naturally in the same language.",
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
+    const text = await runInteractionWithFallback(ai, {
+      input: [
+        { type: "audio", mime_type: cleanMime, data: base64Data },
+        { type: "text", text: promptText },
+      ],
+      systemInstruction:
+        "You are YASHI HALLS, an advanced WhatsApp assistant with native audio listening capabilities. You accurately understand spoken Sinhala, Singlish, Tamil, and English voice notes and respond naturally in the same language.",
     });
 
     return {
-      text: (response.text || "").trim() || "හඬ පණිවිඩය සාර්ථකව විශ්ලේෂණය විය.",
+      text: text || "හඬ පණිවිඩය සාර්ථකව විශ්ලේෂණය විය.",
       success: true,
     };
   } catch (error: any) {
@@ -165,40 +207,20 @@ export async function transcribeAudioWithGemini(
 
   const cleanMime = normalizeMimeType(mimeType, "audio/ogg");
   const base64Data = audioBuffer.toString("base64");
-  const audioPart = {
-    inlineData: {
-      mimeType: cleanMime,
-      data: base64Data,
-    },
-  };
   const instructionText =
     "Transcribe this audio message word-for-word accurately. If spoken in Sinhala, output clean Sinhala script text. If spoken in English, output clean English text. Output only the transcription without extra commentary.";
 
   try {
-    const response = await ai.models.generateContent({
-      model: TRANSCRIBE_MODEL,
-      contents: { parts: [audioPart, { text: instructionText }] },
-    });
-
-    const out = (response.text || "").trim();
-    if (out) {
-      return { text: out, success: true };
-    }
-  } catch (primaryErr: any) {
-    console.warn("[GeminiService] gemini-3.5-transcribe fallback check:", primaryErr?.message || primaryErr);
-  }
-
-  try {
-    const fallbackRes = await ai.models.generateContent({
-      model: DEFAULT_MODEL,
-      contents: { parts: [audioPart, { text: instructionText }] },
-      config: {
-        systemInstruction: "You are an accurate speech-to-text transcriber. Output only the verbatim transcript.",
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
+    const text = await runInteractionWithFallback(ai, {
+      input: [
+        { type: "audio", mime_type: cleanMime, data: base64Data },
+        { type: "text", text: instructionText },
+      ],
+      systemInstruction: "You are an accurate speech-to-text transcriber. Output only the verbatim transcript.",
+      models: [TRANSCRIBE_MODEL, FAST_MODEL, FALLBACK_MODEL],
     });
     return {
-      text: (fallbackRes.text || "").trim() || "No clear speech detected in audio.",
+      text: text || "No clear speech detected in audio.",
       success: true,
     };
   } catch (error: any) {
@@ -225,24 +247,20 @@ export async function translateAudioWithGemini(
   try {
     const cleanMime = normalizeMimeType(mimeType, "audio/ogg");
     const base64Data = audioBuffer.toString("base64");
-    const response = await ai.models.generateContent({
-      model: DEFAULT_MODEL,
-      contents: {
-        parts: [
-          { inlineData: { mimeType: cleanMime, data: base64Data } },
-          {
-            text: `Listen to this voice message, write the original transcript briefly, and provide an accurate natural translation into ${targetLang}.`,
-          },
-        ],
-      },
-      config: {
-        systemInstruction: "You are a multilingual WhatsApp speech translator supporting Sinhala, English, Tamil, and global languages.",
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
+    const text = await runInteractionWithFallback(ai, {
+      input: [
+        { type: "audio", mime_type: cleanMime, data: base64Data },
+        {
+          type: "text",
+          text: `Listen to this voice message, write the original transcript briefly, and provide an accurate natural translation into ${targetLang}.`,
+        },
+      ],
+      systemInstruction:
+        "You are a multilingual WhatsApp speech translator supporting Sinhala, English, Tamil, and global languages.",
     });
 
     return {
-      text: (response.text || "").trim() || "හඬ පණිවිඩය පරිවර්තනය කරන ලදී.",
+      text: text || "හඬ පණිවිඩය පරිවර්තනය කරන ලදී.",
       success: true,
     };
   } catch (error: any) {
@@ -273,22 +291,17 @@ export async function analyzeVideoWithGemini(
       ? `User sent this video with caption/question: "${caption}". Watch the video scenes, understand the content, and answer the question in Sinhala or English.`
       : "Watch this video carefully. Describe what is happening in the video, highlight key moments, and explain it clearly in friendly Sinhala with English terms.";
 
-    const response = await ai.models.generateContent({
-      model: DEFAULT_MODEL,
-      contents: {
-        parts: [
-          { inlineData: { mimeType: cleanMime, data: base64Data } },
-          { text: promptText },
-        ],
-      },
-      config: {
-        systemInstruction: "You are YASHI HALLS, an advanced WhatsApp bot assistant with video vision analysis. Describe video content clearly in friendly Sinhala/English.",
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
+    const text = await runInteractionWithFallback(ai, {
+      input: [
+        { type: "video", mime_type: cleanMime, data: base64Data },
+        { type: "text", text: promptText },
+      ],
+      systemInstruction:
+        "You are YASHI HALLS, an advanced WhatsApp bot assistant with video vision analysis. Describe video content clearly in friendly Sinhala/English.",
     });
 
     return {
-      text: (response.text || "").trim() || "වීඩියෝව සාර්ථකව විශ්ලේෂණය විය.",
+      text: text || "වීඩියෝව සාර්ථකව විශ්ලේෂණය විය.",
       success: true,
     };
   } catch (error: any) {
@@ -318,22 +331,17 @@ export async function analyzeImageWithGemini(
   try {
     const cleanMime = normalizeMimeType(mimeType, "image/jpeg");
     const base64Data = imageBuffer.toString("base64");
-    const response = await ai.models.generateContent({
-      model: DEFAULT_MODEL,
-      contents: {
-        parts: [
-          { inlineData: { mimeType: cleanMime, data: base64Data } },
-          { text: prompt },
-        ],
-      },
-      config: {
-        systemInstruction: "You are YASHI HALLS AI Vision Engine. Analyze the image, solve math/physics problems, split bills, or analyze food calories as requested in clear Sinhala and English.",
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
+    const text = await runInteractionWithFallback(ai, {
+      input: [
+        { type: "image", mime_type: cleanMime, data: base64Data },
+        { type: "text", text: prompt },
+      ],
+      systemInstruction:
+        "You are YASHI HALLS AI Vision Engine. Analyze the image, solve math/physics problems, split bills, or analyze food calories as requested in clear Sinhala and English.",
     });
 
     return {
-      text: (response.text || "").trim() || "Image processed successfully.",
+      text: text || "Image processed successfully.",
       success: true,
     };
   } catch (error: any) {
@@ -354,17 +362,13 @@ export async function generateCVWithGemini(promptText: string): Promise<{ text: 
   }
 
   try {
-    const response = await ai.models.generateContent({
-      model: DEFAULT_MODEL,
-      contents: `Create a professional, highly structured Curriculum Vitae (CV) / Resume based on these details: "${promptText}". Format it beautifully with sections: CONTACT INFORMATION, EXECUTIVE SUMMARY, WORK EXPERIENCE, EDUCATION, SKILLS & CERTIFICATIONS, and REFERENCES. Use clean text formatting with emojis and bullet points for mobile reading on WhatsApp.`,
-      config: {
-        systemInstruction: "You are YASHI HALLS AI Resume Builder. Create professional, elegant CVs.",
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
+    const text = await runInteractionWithFallback(ai, {
+      input: `Create a professional, highly structured Curriculum Vitae (CV) / Resume based on these details: "${promptText}". Format it beautifully with sections: CONTACT INFORMATION, EXECUTIVE SUMMARY, WORK EXPERIENCE, EDUCATION, SKILLS & CERTIFICATIONS, and REFERENCES. Use clean text formatting with emojis and bullet points for mobile reading on WhatsApp.`,
+      systemInstruction: "You are YASHI HALLS AI Resume Builder. Create professional, elegant CVs.",
     });
 
     return {
-      text: (response.text || "").trim() || "CV generated successfully.",
+      text: text || "CV generated successfully.",
       success: true,
     };
   } catch (error: any) {
@@ -422,13 +426,12 @@ CRITICAL PERSONALITY & LANGUAGE GUIDELINES:
    - If user asks for sticker: set action to "send_sticker".
    - Otherwise action is "none".`;
 
-    const parts: any[] = [];
+    const inputBlocks: any[] = [];
     if (params.imageBuffer) {
-      parts.push({
-        inlineData: {
-          mimeType: normalizeMimeType(params.imageMime, "image/jpeg"),
-          data: params.imageBuffer.toString("base64"),
-        },
+      inputBlocks.push({
+        type: "image",
+        mime_type: normalizeMimeType(params.imageMime, "image/jpeg"),
+        data: params.imageBuffer.toString("base64"),
       });
     }
 
@@ -437,28 +440,27 @@ ${contextFormatted || "(No previous messages)"}
 
 New message from ${params.senderName}: "${params.userText || "(Sent an image)"}"`;
 
-    parts.push({ text: userPrompt });
+    inputBlocks.push({ type: "text", text: userPrompt });
 
-    const response = await ai.models.generateContent({
-      model: DEFAULT_MODEL,
-      contents: { parts },
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
+    const rawText = await runInteractionWithFallback(ai, {
+      input: inputBlocks,
+      systemInstruction,
+      responseFormat: {
+        type: "text",
+        mime_type: "application/json",
+        schema: {
+          type: "object",
           properties: {
-            replyText: { type: Type.STRING },
-            action: { type: Type.STRING },
-            targetQuery: { type: Type.STRING },
+            replyText: { type: "string" },
+            action: { type: "string" },
+            targetQuery: { type: "string" },
           },
           required: ["replyText", "action"],
         },
       },
     });
 
-    const parsed = JSON.parse((response.text || "{}").trim());
+    const parsed = JSON.parse(rawText || "{}");
     const validActions = ["send_mp3", "send_video", "send_sticker", "none"];
     const action = validActions.includes(parsed.action) ? parsed.action : "none";
 

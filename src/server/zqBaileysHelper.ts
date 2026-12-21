@@ -13,13 +13,100 @@
 
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import {
   proto,
   generateWAMessageFromContent,
   isJidGroup,
   generateMessageIDV2,
   normalizeMessageContent,
+  getBizBinaryNode,
+  prepareWAMessageMedia,
 } from '@kaels/casileys';
+
+const UPLOADED_IMAGE_CACHE_TTL_MS = 15 * 60 * 1000;
+const uploadedImageMediaCache = new Map<string, { imageMessage: any; ts: number }>();
+
+function getMediaCacheKey(sock: any, buf: Buffer): string {
+  const sockUser = String(sock?.user?.id || sock?.authState?.creds?.me?.id || 'anon').split(':')[0];
+  const digest = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 24);
+  return `${sockUser}:${digest}`;
+}
+
+async function prepareCachedImageMessage(
+  sock: any,
+  imageInput: Buffer | string | { url: string }
+): Promise<{ imageMessage: any; cacheKey: string | null } | null> {
+  if (!sock || typeof sock.waUploadToServer !== 'function') return null;
+  let resolvedBuf: Buffer | null = null;
+  let mediaInput: any = null;
+
+  if (Buffer.isBuffer(imageInput)) {
+    resolvedBuf = imageInput;
+    mediaInput = { image: imageInput };
+  } else if (typeof imageInput === 'string') {
+    if (imageInput.startsWith('http://') || imageInput.startsWith('https://')) {
+      mediaInput = { image: { url: imageInput } };
+    } else if (fs.existsSync(imageInput)) {
+      resolvedBuf = fs.readFileSync(imageInput);
+      mediaInput = { image: resolvedBuf };
+    }
+  } else if (typeof imageInput === 'object' && (imageInput as any).url) {
+    mediaInput = { image: { url: (imageInput as any).url } };
+  }
+
+  if (!mediaInput) return null;
+
+  const cacheKey = resolvedBuf ? getMediaCacheKey(sock, resolvedBuf) : null;
+  if (cacheKey) {
+    const cached = uploadedImageMediaCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < UPLOADED_IMAGE_CACHE_TTL_MS) {
+      return { imageMessage: { ...cached.imageMessage }, cacheKey };
+    }
+  }
+
+  const media = await prepareWAMessageMedia(mediaInput, { upload: sock.waUploadToServer });
+  if (!media?.imageMessage) return null;
+
+  if (cacheKey) {
+    uploadedImageMediaCache.set(cacheKey, { imageMessage: { ...media.imageMessage }, ts: Date.now() });
+    if (uploadedImageMediaCache.size > 24) {
+      const oldestKey = uploadedImageMediaCache.keys().next().value;
+      if (oldestKey) uploadedImageMediaCache.delete(oldestKey);
+    }
+  }
+  return { imageMessage: media.imageMessage, cacheKey };
+}
+
+export async function sendFastImageCaption(
+  sock: any,
+  jid: string,
+  imageBuffer: Buffer,
+  caption: string,
+  options: any = {}
+): Promise<any> {
+  if (!sock) throw new Error('ZQ Baileys Helper: Active socket instance is required');
+  const prepared = await prepareCachedImageMessage(sock, imageBuffer).catch(() => null);
+  if (prepared?.imageMessage && typeof sock.relayMessage === 'function') {
+    const userJid = sock.authState?.creds?.me?.id || sock.user?.id;
+    const messageId = options.messageId || (typeof generateMessageIDV2 === 'function' ? generateMessageIDV2(userJid) : undefined);
+    const fullMsg = generateWAMessageFromContent(
+      jid,
+      { imageMessage: { ...prepared.imageMessage, caption } },
+      { logger: sock.logger, userJid, messageId, timestamp: new Date(), ...options }
+    );
+    try {
+      await sock.relayMessage(jid, fullMsg.message, { messageId: fullMsg.key.id });
+      if (typeof options.onSentMessage === 'function') {
+        try { options.onSentMessage(fullMsg); } catch {}
+      }
+      return fullMsg;
+    } catch {
+      if (prepared.cacheKey) uploadedImageMediaCache.delete(prepared.cacheKey);
+    }
+  }
+  return sock.sendMessage(jid, { image: imageBuffer, caption }, options);
+}
 
 export interface ButtonItem {
   id?: string;
@@ -67,11 +154,11 @@ export function buildInteractiveButtons(buttons: ButtonItem[] = []): any[] {
     }
 
     // 2. Simple legacy: { id, text }
-    if (b && (b.id || b.text)) {
+    if (b && (b.id || b.text || b.displayText)) {
       return {
         name: 'quick_reply',
         buttonParamsJson: JSON.stringify({
-          display_text: b.text || b.displayText || `Action ${i + 1}`,
+          display_text: String(b.text || b.displayText || `Action ${i + 1}`).slice(0, 25),
           id: b.id || `quick_${i + 1}`,
         }),
       };
@@ -82,7 +169,7 @@ export function buildInteractiveButtons(buttons: ButtonItem[] = []): any[] {
       return {
         name: 'quick_reply',
         buttonParamsJson: JSON.stringify({
-          display_text: b.buttonText.displayText,
+          display_text: String(b.buttonText.displayText).slice(0, 25),
           id: b.buttonId,
         }),
       };
@@ -129,45 +216,58 @@ export function getButtonType(rawMessage: any): string | null {
 
 /**
  * Creates the exact binary node structure that official WhatsApp multi-device client expects.
- * Grounded on zq_baileys_helper getButtonArgs.
+ * Delegates to @kaels/casileys getBizBinaryNode so actual_actors, host_storage,
+ * privacy_mode_ts, quality_control, and flow types never drift out of sync.
  */
 export function getButtonArgs(rawMessage: any): any {
   const message = unwrapMessage(rawMessage);
-  const nativeFlow = message?.interactiveMessage?.nativeFlowMessage;
-  const isCarousel = Boolean(message?.interactiveMessage?.carouselMessage);
-  const firstButtonName = nativeFlow?.buttons?.[0]?.name;
-
-  if (nativeFlow && (firstButtonName === 'review_and_pay' || firstButtonName === 'payment_info')) {
-    return {
-      tag: 'biz',
-      attrs: {
-        native_flow_name: firstButtonName === 'review_and_pay' ? 'order_details' : firstButtonName,
-      },
-    };
+  if (typeof getBizBinaryNode === 'function' && message) {
+    const bizNode = getBizBinaryNode(message);
+    if (
+      message?.interactiveMessage?.carouselMessage &&
+      !message?.interactiveMessage?.nativeFlowMessage &&
+      Array.isArray(bizNode?.content) &&
+      !bizNode.content.some((c: any) => c?.tag === 'interactive')
+    ) {
+      return {
+        tag: 'biz',
+        attrs: bizNode.attrs,
+        content: [
+          {
+            tag: 'interactive',
+            attrs: { type: 'native_flow', v: '1' },
+            content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
+          },
+          ...bizNode.content,
+        ],
+      };
+    }
+    return bizNode;
   }
 
-  // Generic & mixed interactive buttons or carousel (native_flow with v: '9', name: 'mixed')
+  const ts = `${Math.floor(Date.now() / 1000)}`;
+  const qualityControl = {
+    tag: 'quality_control',
+    attrs: {
+      decision_id: crypto.randomBytes(20).toString('hex'),
+      source_type: 'third_party',
+    },
+    content: [{ tag: 'decision_source', attrs: { value: 'df' } }],
+  };
+  const nativeFlow = message?.interactiveMessage?.nativeFlowMessage;
+  const isCarousel = Boolean(message?.interactiveMessage?.carouselMessage);
+
   if (nativeFlow || message?.buttonsMessage || isCarousel) {
     return {
       tag: 'biz',
-      attrs: {},
+      attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: ts },
       content: [
         {
           tag: 'interactive',
-          attrs: {
-            type: 'native_flow',
-            v: '1',
-          },
-          content: [
-            {
-              tag: 'native_flow',
-              attrs: {
-                v: '9',
-                name: 'mixed',
-              },
-            },
-          ],
+          attrs: { type: 'native_flow', v: '1' },
+          content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }],
         },
+        qualityControl,
       ],
     };
   }
@@ -175,50 +275,34 @@ export function getButtonArgs(rawMessage: any): any {
   if (message?.listMessage) {
     return {
       tag: 'biz',
-      attrs: {},
+      attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: ts },
       content: [
-        {
-          tag: 'list',
-          attrs: {
-            v: '2',
-            type: 'product_list',
-          },
-        },
+        { tag: 'list', attrs: { v: '2', type: 'product_list' } },
+        qualityControl,
       ],
     };
   }
 
   return {
     tag: 'biz',
-    attrs: {},
+    attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: ts },
+    content: [qualityControl],
   };
 }
 
 /**
- * Patches message for WhatsApp Multi-Device client rendering if needed
+ * Patches message for WhatsApp Multi-Device client rendering if needed.
+ * Top-level listMessage / buttonsMessage / interactiveMessage should NOT be wrapped
+ * in documentWithCaptionMessage, as @kaels/casileys Button.js sends them unwrapped
+ * with getBizBinaryNode() attached.
  */
 export function patchMessageForMdIfRequired(message: any): any {
-  if (!message || typeof message !== 'object') return message;
-  if (message.viewOnceMessage || message.interactiveMessage) return message;
-  if (message.documentWithCaptionMessage?.message) return message;
-
-  const requiresPatch = Boolean(
-    message.buttonsMessage || message.listMessage
-  );
-
-  if (requiresPatch) {
-    return {
-      documentWithCaptionMessage: {
-        message: { ...message },
-      },
-    };
-  }
   return message;
 }
 
 /**
  * Sends an interactive message with binary additionalNodes injected directly into relayMessage.
- * Grounded on zq_baileys_helper sendInteractiveMessage.
+ * Matches @kaels/casileys Button.js wire format (top-level interactive/list + getBizBinaryNode).
  */
 export async function sendInteractiveMessage(
   sock: any,
@@ -231,7 +315,7 @@ export async function sendInteractiveMessage(
   }
 
   const userJid = sock.authState?.creds?.me?.id || sock.user?.id;
-  const messageId = (typeof generateMessageIDV2 === 'function' ? generateMessageIDV2(userJid) : undefined) || options.messageId;
+  const messageId = options.messageId || (typeof generateMessageIDV2 === 'function' ? generateMessageIDV2(userJid) : undefined);
 
   const baseOptions = {
     logger: sock.logger,
@@ -251,30 +335,12 @@ export async function sendInteractiveMessage(
   const buttonType = getButtonType(normalizedContent);
   const additionalNodes = [...(options.additionalNodes || [])];
 
-  if (buttonType) {
-    // 1. Inject biz native flow node
+  if (buttonType && !additionalNodes.some((n: any) => n?.tag === 'biz')) {
     const buttonsNode = getButtonArgs(normalizedContent);
     additionalNodes.push(buttonsNode);
-
-    // 2. Private 1-on-1 chats require a bot node with biz_bot: '1'
-    const isPrivate = !isJidGroup(jid);
-    if (isPrivate) {
-      additionalNodes.push({
-        tag: 'bot',
-        attrs: { biz_bot: '1' },
-      });
-    }
   }
 
-  // Patch for Multi-Device if requested
-  if (options.mdPatch !== false) {
-    const patched = patchMessageForMdIfRequired(fullMsg.message);
-    if (patched !== fullMsg.message) {
-      fullMsg.message = patched;
-    }
-  }
-
-  // Directly relay via Baileys socket with binary nodes attached
+  // Directly relay via Baileys socket with @kaels/casileys biz node attached
   await sock.relayMessage(jid, fullMsg.message, {
     messageId: fullMsg.key.id,
     useCachedGroupMetadata: options.useCachedGroupMetadata,
@@ -284,11 +350,17 @@ export async function sendInteractiveMessage(
     ...(options.ai ? { AI: true } : {}),
   });
 
+  if (typeof options.onSentMessage === 'function') {
+    try {
+      options.onSentMessage(fullMsg);
+    } catch {}
+  }
+
   return fullMsg;
 }
 
 /**
- * Main public convenience method: sendButtons (matches zq_baileys_helper API)
+ * Main public convenience method: sendButtons (matches @kaels/casileys Button.js wire format)
  */
 export async function sendButtons(
   sock: any,
@@ -298,30 +370,34 @@ export async function sendButtons(
 ): Promise<any> {
   const { title, subtitle, text = '', footer = '', buttons = [], urls = [], copyCodes = [], sections = [], buttonText } = data;
 
+  const normalizedSections = (sections || [])
+    .map((s) => ({
+      title: String(s.title || 'Options').slice(0, 24),
+      rows: (s.rows || []).slice(0, 10).map((r) => ({
+        id: String(r.id || (r as any).rowId || '').trim(),
+        title: String(r.title || '').slice(0, 24),
+        description: r.description ? String(r.description).slice(0, 72) : '',
+      })),
+    }))
+    .filter((s) => s.rows.length > 0);
+
   const nativeButtons: any[] = [];
 
   // 1. Single select list dropdown - place FIRST so it renders as the primary touchable drawer
-  if (sections && sections.length > 0) {
+  if (normalizedSections.length > 0) {
     nativeButtons.push({
       name: 'single_select',
       buttonParamsJson: JSON.stringify({
-        title: buttonText || '📂 TOUCH TO OPEN MENU',
-        sections: sections.map((s) => ({
-          title: s.title,
-          rows: s.rows.map((r) => ({
-            id: r.id || (r as any).rowId,
-            title: r.title,
-            description: r.description || '',
-          })),
-        })),
+        title: String(buttonText || '📂 OPEN MENU').slice(0, 24),
+        sections: normalizedSections,
       }),
     });
   }
 
-  // 2. Quick reply buttons (up to 10 for interactive native flow)
+  // 2. Quick reply buttons (keep total native buttons compact for reliable WhatsApp rendering)
   const quickReplies = buildInteractiveButtons(buttons);
   if (quickReplies && quickReplies.length > 0) {
-    nativeButtons.push(...quickReplies.slice(0, 10));
+    nativeButtons.push(...quickReplies.slice(0, normalizedSections.length > 0 ? 3 : 6));
   }
 
   // 3. CTA URL buttons
@@ -330,8 +406,10 @@ export async function sendButtons(
       nativeButtons.push({
         name: 'cta_url',
         buttonParamsJson: JSON.stringify({
-          display_text: u.displayText,
+          display_text: String(u.displayText || 'Open Link').slice(0, 25),
           url: u.url,
+          merchant_url: u.url,
+          webview_interaction: false,
         }),
       });
     }
@@ -343,47 +421,61 @@ export async function sendButtons(
       nativeButtons.push({
         name: 'cta_copy',
         buttonParamsJson: JSON.stringify({
-          display_text: cc.displayText || `📋 Copy: ${cc.copyCode}`,
+          display_text: String(cc.displayText || `📋 Copy: ${cc.copyCode}`).slice(0, 25),
           copy_code: cc.copyCode,
         }),
       });
     }
   }
 
+  // WhatsApp suppresses standalone single_select native_flow; send as legacy listMessage (per Button.js)
+  if (nativeButtons.length === 1 && nativeButtons[0].name === 'single_select') {
+    const listPayload = {
+      messageContextInfo: {
+        deviceListMetadata: {},
+        deviceListMetadataVersion: 2,
+        messageSecret: crypto.randomBytes(32),
+      },
+      listMessage: {
+        title: title || subtitle || undefined,
+        description: text || undefined,
+        footerText: footer || undefined,
+        buttonText: String(buttonText || '📂 OPEN MENU').slice(0, 24),
+        listType: 1,
+        sections: normalizedSections.map((s) => ({
+          title: s.title,
+          rows: s.rows.map((r) => ({
+            title: r.title,
+            description: r.description || '',
+            rowId: r.id,
+          })),
+        })),
+      },
+    };
+    return sendInteractiveMessage(sock, jid, listPayload, options);
+  }
+
   const interactiveMessage: any = {
     nativeFlowMessage: {
       buttons: nativeButtons,
+      messageParamsJson: JSON.stringify({}),
     },
   };
 
+  let attachedCacheKey: string | null = null;
   if (data.image && typeof sock.waUploadToServer === 'function') {
     try {
-      const { prepareWAMessageMedia } = await import('@kaels/casileys');
-      let mediaInput: any = null;
-      if (Buffer.isBuffer(data.image)) {
-        mediaInput = { image: data.image };
-      } else if (typeof data.image === 'string') {
-        if (data.image.startsWith('http://') || data.image.startsWith('https://')) {
-          mediaInput = { image: { url: data.image } };
-        } else if (fs.existsSync(data.image)) {
-          mediaInput = { image: fs.readFileSync(data.image) };
-        }
-      } else if (typeof data.image === 'object' && (data.image as any).url) {
-        mediaInput = { image: { url: (data.image as any).url } };
-      }
-
-      if (mediaInput) {
-        const media = await prepareWAMessageMedia(mediaInput, { upload: sock.waUploadToServer });
-        if (media?.imageMessage) {
-          interactiveMessage.header = {
-            title: title || subtitle || '',
-            hasMediaAttachment: true,
-            imageMessage: media.imageMessage,
-          };
-        }
+      const prepared = await prepareCachedImageMessage(sock, data.image);
+      if (prepared?.imageMessage) {
+        attachedCacheKey = prepared.cacheKey;
+        interactiveMessage.header = {
+          title: title || subtitle || '',
+          hasMediaAttachment: true,
+          imageMessage: prepared.imageMessage,
+        };
       }
     } catch (mediaErr) {
-      console.warn('[zq_baileys_helper] Notice while attaching image to header:', mediaErr);
+      console.warn('[zq_baileys_helper] Notice while attaching image to header (using text header):', mediaErr);
     }
   }
 
@@ -402,16 +494,33 @@ export async function sendButtons(
     interactiveMessage.footer = { text: footer };
   }
 
+  // Send top-level interactiveMessage (matching @kaels/casileys Button.js — no viewOnceMessage wrapper)
   const payload = {
-    viewOnceMessage: {
-      message: {
-        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
-        interactiveMessage,
-      },
+    messageContextInfo: {
+      deviceListMetadata: {},
+      deviceListMetadataVersion: 2,
+      messageSecret: crypto.randomBytes(32),
     },
+    interactiveMessage,
   };
 
-  return sendInteractiveMessage(sock, jid, payload, options);
+  try {
+    return await sendInteractiveMessage(sock, jid, payload, options);
+  } catch (err) {
+    if (attachedCacheKey && data.image) {
+      uploadedImageMediaCache.delete(attachedCacheKey);
+      const fresh = await prepareCachedImageMessage(sock, data.image).catch(() => null);
+      if (fresh?.imageMessage) {
+        interactiveMessage.header = {
+          title: title || subtitle || '',
+          hasMediaAttachment: true,
+          imageMessage: fresh.imageMessage,
+        };
+        return sendInteractiveMessage(sock, jid, { ...payload, interactiveMessage }, options);
+      }
+    }
+    throw err;
+  }
 }
 
 /**
@@ -523,16 +632,17 @@ export async function sendCards(
     footer: footer ? { text: footer } : undefined,
     nativeFlowMessage: {
       buttons: nativeButtons,
+      messageParamsJson: JSON.stringify({}),
     },
   };
 
   const payload = {
-    viewOnceMessage: {
-      message: {
-        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
-        interactiveMessage,
-      },
+    messageContextInfo: {
+      deviceListMetadata: {},
+      deviceListMetadataVersion: 2,
+      messageSecret: crypto.randomBytes(32),
     },
+    interactiveMessage,
   };
 
   return sendInteractiveMessage(sock, jid, payload, options);
@@ -540,6 +650,7 @@ export async function sendCards(
 
 export interface CarouselCard {
   title?: string;
+  subtitle?: string;
   body: string;
   footer?: string;
   image?: Buffer | string | { url: string };

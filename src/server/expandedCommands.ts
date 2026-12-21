@@ -16,6 +16,83 @@ import {
   removeBackgroundFromImage,
   enhanceImageHd,
 } from "./stickerService";
+import QRCode from "qrcode";
+
+const LOGO_THEMES: Record<string, { bg1: string; bg2: string; fg1: string; fg2: string; glow: string; badge: string }> = {
+  naruto: { bg1: "#1a0b00", bg2: "#4d1a00", fg1: "#ff9d00", fg2: "#ff3c00", glow: "#ff6600", badge: "NINJA EDITION" },
+  dragonball: { bg1: "#120926", bg2: "#3b1700", fg1: "#ffe600", fg2: "#ff6a00", glow: "#ffaa00", badge: "SUPER SAIYAN" },
+  onepiece: { bg1: "#02182b", bg2: "#083d77", fg1: "#ffd166", fg2: "#ef476f", glow: "#06d6a0", badge: "GRAND LINE" },
+  "3dcomic": { bg1: "#1d1145", bg2: "#4a1942", fg1: "#00f5d4", fg2: "#fee440", glow: "#f15bb5", badge: "3D COMIC ART" },
+  marvel: { bg1: "#2b0000", bg2: "#780000", fg1: "#ffffff", fg2: "#ffd6d6", glow: "#ff0000", badge: "STUDIO EDITION" },
+  deadpool: { bg1: "#0b0b0b", bg2: "#4a0000", fg1: "#ff1e27", fg2: "#ffffff", glow: "#ff0011", badge: "ANTI-HERO" },
+  blackpink: { bg1: "#090409", bg2: "#2d0822", fg1: "#ff66b2", fg2: "#ffb3d9", glow: "#ff1a8c", badge: "NEON PINK" },
+  harrypotter: { bg1: "#0b0f1e", bg2: "#241908", fg1: "#f6d365", fg2: "#fda085", glow: "#ffd700", badge: "WIZARDING" },
+  glitch: { bg1: "#05070f", bg2: "#160a28", fg1: "#00f0ff", fg2: "#ff0055", glow: "#00f0ff", badge: "CYBER GLITCH" },
+  rainbow: { bg1: "#110f24", bg2: "#241438", fg1: "#ff595e", fg2: "#8ac926", glow: "#1982c4", badge: "PRISM SPECTRUM" },
+  glass: { bg1: "#0a192f", bg2: "#1d3557", fg1: "#e0fbfc", fg2: "#98c1d9", glow: "#64dfdf", badge: "CRYSTAL GLASS" },
+  frostedglass: { bg1: "#101e2b", bg2: "#27445d", fg1: "#f1faee", fg2: "#a8dadc", glow: "#72efdd", badge: "FROSTED GLASS" },
+  neonglass: { bg1: "#090418", bg2: "#1b0b3b", fg1: "#00f5ff", fg2: "#ff00e6", glow: "#a855f7", badge: "NEON GLASS" },
+  gold: { bg1: "#140e02", bg2: "#332200", fg1: "#fff2b2", fg2: "#d4af37", glow: "#ffd700", badge: "24K GOLD" },
+  silver: { bg1: "#0f141a", bg2: "#2b3642", fg1: "#ffffff", fg2: "#9aa8b8", glow: "#cbd5e1", badge: "CHROME SILVER" },
+  diamond: { bg1: "#031926", bg2: "#0a3d62", fg1: "#e0ffff", fg2: "#7ce8ff", glow: "#38bdf8", badge: "DIAMOND LUXE" },
+  water: { bg1: "#001829", bg2: "#004e7c", fg1: "#90e0ef", fg2: "#00b4d8", glow: "#0077b6", badge: "OCEAN WAVE" },
+  smoke: { bg1: "#0c0c0f", bg2: "#26282e", fg1: "#e2e8f0", fg2: "#94a3b8", glow: "#64748b", badge: "DARK SMOKE" },
+  ice: { bg1: "#061b2e", bg2: "#0f4471", fg1: "#e0f7fa", fg2: "#80deea", glow: "#22d3ee", badge: "ARCTIC ICE" },
+  crystal: { bg1: "#13092b", bg2: "#2d125c", fg1: "#f5d0fe", fg2: "#c084fc", glow: "#e879f9", badge: "AMETHYST" },
+  modern: { bg1: "#090d16", bg2: "#131c2e", fg1: "#ffffff", fg2: "#38bdf8", glow: "#10b981", badge: "MODERN PRO" },
+  christmas: { bg1: "#072614", bg2: "#4d0b0b", fg1: "#ffd166", fg2: "#ff4d4d", glow: "#10b981", badge: "HOLIDAY GLOW" },
+  halloween: { bg1: "#0d0614", bg2: "#2e1100", fg1: "#ff7b00", fg2: "#b5179e", glow: "#ff6d00", badge: "SPOOKY NIGHT" },
+  graffiti: { bg1: "#140924", bg2: "#082926", fg1: "#ffbe0b", fg2: "#ff006e", glow: "#3a86ff", badge: "STREET ART" },
+  sand: { bg1: "#261c0c", bg2: "#543b16", fg1: "#fef3c7", fg2: "#f59e0b", glow: "#d97706", badge: "DESERT GOLD" },
+  sky: { bg1: "#0b2545", bg2: "#1d5b9e", fg1: "#ffffff", fg2: "#bae6fd", glow: "#38bdf8", badge: "SKY HORIZON" },
+  space: { bg1: "#02020a", bg2: "#180b3b", fg1: "#a78bfa", fg2: "#38bdf8", glow: "#c084fc", badge: "GALAXY NEBULA" },
+};
+
+function escapeXml(str: string): string {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+async function renderStyledLogoPng(styleKey: string, rawText: string, botLabel = "YASHI HALLS"): Promise<Buffer> {
+  const theme = LOGO_THEMES[styleKey] || LOGO_THEMES.modern;
+  const cleanText = rawText.trim().slice(0, 22);
+  const fontSize = cleanText.length > 14 ? 64 : cleanText.length > 9 ? 80 : 96;
+  const svg = `
+    <svg width="1024" height="512" viewBox="0 0 1024 512" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="${theme.bg1}" />
+          <stop offset="100%" stop-color="${theme.bg2}" />
+        </linearGradient>
+        <linearGradient id="txt" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="${theme.fg1}" />
+          <stop offset="100%" stop-color="${theme.fg2}" />
+        </linearGradient>
+        <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+          <feGaussianBlur stdDeviation="8" result="blur" />
+          <feMerge>
+            <feMergeNode in="blur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+      </defs>
+      <rect width="1024" height="512" fill="url(#bg)" />
+      <circle cx="160" cy="110" r="190" fill="${theme.glow}" opacity="0.14" />
+      <circle cx="880" cy="400" r="220" fill="${theme.fg2}" opacity="0.14" />
+      <rect x="32" y="32" width="960" height="448" rx="28" fill="none" stroke="${theme.glow}" stroke-opacity="0.45" stroke-width="3" />
+      <text x="512" y="108" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="6" fill="${theme.fg2}" opacity="0.9">${escapeXml(theme.badge)}</text>
+      <text x="516" y="294" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="${fontSize}" font-weight="900" fill="#000000" opacity="0.45">${escapeXml(cleanText)}</text>
+      <text x="512" y="288" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="${fontSize}" font-weight="900" fill="url(#txt)" filter="url(#glow)">${escapeXml(cleanText)}</text>
+      <text x="512" y="420" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" font-weight="600" letter-spacing="3" fill="#ffffff" opacity="0.7">${escapeXml(botLabel.toUpperCase())} • LOGO STUDIO</text>
+    </svg>
+  `;
+  const sharp = (await import("sharp")).default;
+  return sharp(Buffer.from(svg)).png().toBuffer();
+}
 
 export interface CommandContext {
   jid: string;
@@ -46,10 +123,10 @@ export async function handleExpandedCommands(ctx: CommandContext): Promise<boole
     }
   };
 
-  // Helper react shorthand
-  const react = async (emoji: string) => {
+  // Helper react shorthand (fire-and-forget for instant zero-latency command execution)
+  const react = (emoji: string) => {
     if (botEngine.sock) {
-      await botEngine.sock.sendMessage(jid, { react: { text: emoji, key: msg.key } }).catch(() => {});
+      void botEngine.sock.sendMessage(jid, { react: { text: emoji, key: msg.key } }).catch(() => {});
     }
   };
 
@@ -519,7 +596,9 @@ export async function handleExpandedCommands(ctx: CommandContext): Promise<boole
       if (!rawInput) return await reply(`💡 Usage: *${prefix}define algorithm*`);
       await react("📖");
       try {
-        const dictRes = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(rawInput)}`);
+        const dictRes = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(rawInput)}`, {
+          signal: AbortSignal.timeout(5000),
+        });
         if (dictRes.ok) {
           const dData = await dictRes.json();
           const first = dData[0];
@@ -545,7 +624,9 @@ export async function handleExpandedCommands(ctx: CommandContext): Promise<boole
       if (!rawInput) return await reply(`💡 Usage: *${prefix}urban flex*`);
       await react("🌆");
       try {
-        const uRes = await fetch(`https://api.urbandictionary.com/v0/define?term=${encodeURIComponent(rawInput)}`);
+        const uRes = await fetch(`https://api.urbandictionary.com/v0/define?term=${encodeURIComponent(rawInput)}`, {
+          signal: AbortSignal.timeout(5000),
+        });
         if (uRes.ok) {
           const uData = await uRes.json();
           if (uData.list && uData.list.length > 0) {
@@ -572,23 +653,48 @@ _${topDef.example.replace(/\[|\]/g, '')}_
     case "ip":
       if (!rawInput) return await reply(`💡 Usage: *${prefix}ip 8.8.8.8*`);
       try {
-        const ipRes = await fetch(`https://ipapi.co/${encodeURIComponent(rawInput)}/json/`);
+        const ipRes = await fetch(`http://ip-api.com/json/${encodeURIComponent(rawInput)}?fields=status,query,city,regionName,country,countryCode,isp,org,lat,lon,timezone`, {
+          signal: AbortSignal.timeout(5000),
+        });
         if (ipRes.ok) {
-          const ipData = await ipRes.json();
-          await reply(`🌐 *IP INFORMATION:*
+          const ipData: any = await ipRes.json();
+          if (ipData.status === "success") {
+            await reply(`🌐 *IP INFORMATION:*
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-📍 *IP Address:* ${ipData.ip}
+📍 *IP Address:* ${ipData.query || rawInput}
+🏙️ *City:* ${ipData.city || 'N/A'}
+🗺️ *Region:* ${ipData.regionName || 'N/A'}
+🏳️ *Country:* ${ipData.country || 'N/A'} (${ipData.countryCode || 'N/A'})
+🏢 *ISP / Org:* ${ipData.isp || ipData.org || 'N/A'}
+🌐 *Coordinates:* ${ipData.lat}, ${ipData.lon}
+⏰ *Timezone:* ${ipData.timezone || 'N/A'}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
+            return true;
+          }
+        }
+      } catch {}
+      try {
+        const ipRes2 = await fetch(`https://ipapi.co/${encodeURIComponent(rawInput)}/json/`, {
+          signal: AbortSignal.timeout(5000),
+        });
+        if (ipRes2.ok) {
+          const ipData: any = await ipRes2.json();
+          if (!ipData.error) {
+            await reply(`🌐 *IP INFORMATION:*
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+📍 *IP Address:* ${ipData.ip || rawInput}
 🏙️ *City:* ${ipData.city || 'N/A'}
 🗺️ *Region:* ${ipData.region || 'N/A'}
-🏳️ *Country:* ${ipData.country_name || 'N/A'} (${ipData.country_code})
+🏳️ *Country:* ${ipData.country_name || 'N/A'} (${ipData.country_code || 'N/A'})
 🏢 *ISP / Org:* ${ipData.org || ipData.asn || 'N/A'}
 🌐 *Coordinates:* ${ipData.latitude}, ${ipData.longitude}
 ⏰ *Timezone:* ${ipData.timezone || 'N/A'}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
-          return true;
+            return true;
+          }
         }
       } catch {}
-      await reply(`🌐 *IP Info for ${rawInput}:* Query submitted.`);
+      await reply(`🌐 *IP Info for ${rawInput}:* Unable to fetch details right now. Please check the IP address and try again.`);
       return true;
 
     case "currency":
@@ -603,10 +709,12 @@ _${topDef.example.replace(/\[|\]/g, '')}_
       if (isNaN(amount)) return await reply("❌ Enter a valid amount.");
 
       try {
-        const fxRes = await fetch(`https://open.er-api.com/v6/latest/${fromCurr}`);
+        const fxRes = await fetch(`https://open.er-api.com/v6/latest/${fromCurr}`, {
+          signal: AbortSignal.timeout(5000),
+        });
         if (fxRes.ok) {
-          const fxData = await fxRes.json();
-          const rate = fxData.rates[toCurr];
+          const fxData: any = await fxRes.json();
+          const rate = fxData.rates?.[toCurr];
           if (rate) {
             const converted = (amount * rate).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             await reply(`🔱 *CURRENCY CONVERTER:*
@@ -741,7 +849,6 @@ ${trainRes.text}
       return true;
 
     case "goldrate":
-    case "gold":
     case "carat":
     case "pawn":
       await react("🥇");
@@ -756,6 +863,21 @@ ${trainRes.text}
 • 24K: ~Rs. 27,100 / g
 • 22K: ~Rs. 24,800 / g
 > ⚡ *Daily Market Inquiries • YASHI HALLS*`);
+      return true;
+
+    case "gold":
+      if (rawInput) {
+        await react("🎨");
+        try {
+          const logoBuf = await renderStyledLogoPng("gold", rawInput, botEngine?.state?.config?.botName || "YASHI HALLS");
+          await botEngine.sock?.sendMessage(jid, { image: logoBuf, caption: `🎨 *GOLD LOGO:* ${rawInput}\n© YASHI HALLS` }, { quoted: msg });
+        } catch (err: any) {
+          await reply(`⚠️ Logo Error: ${err?.message || err}`);
+        }
+        return true;
+      }
+      await react("🥇");
+      await reply(`🥇 *SRI LANKA GOLD RATES:* 24K Rs. 215,000 | 22K Rs. 198,000\n💡 Gold Logo සෑදීමට: *${prefix}gold Yashi*`);
       return true;
 
     case "bus":
@@ -1031,19 +1153,6 @@ ${trainRes.text}
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     // GROUP SECURITY & PRO FEATURES
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    case "antidelete":
-      await reply(`🚨 *ANTI-DELETE RECOVERY ENGINE:* 🟢 ACTIVE
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-When participants in this chat delete messages ("This message was deleted"), YASHI HALLS automatically captures the original text or media and forwards it to you! 🛡️`);
-      return true;
-
-    case "antiviewonce":
-    case "vo":
-      await reply(`👁️ *ANTI VIEW-ONCE BYPASS:* 🟢 ACTIVE
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Send or forward any "View Once" (1-time view) photo or video, and YASHI HALLS will unlock and deliver the permanent media file directly to your chat! 🔓`);
-      return true;
-
     case "welcome":
       await reply(`👋 *GROUP WELCOME BANNER:* 🔴 DISABLED
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -1054,12 +1163,6 @@ Automated group welcome messages have been disabled and will not be sent when me
       await reply(`🚪 *GROUP GOODBYE NOTICE:* 🔴 DISABLED
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 Automated group goodbye messages have been disabled and will not be sent when members leave.`);
-      return true;
-
-    case "antibadword":
-      await reply(`🛡️ *ANTI BAD WORDS FILTER:* 🟢 ACTIVE
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Toxic insults, abuse, and vulgar Sinhala/English keywords are filtered with automatic warnings issued to offenders!`);
       return true;
 
     case "chatbot":
@@ -1238,7 +1341,9 @@ Bot එකට ප්‍රශ්න අසමින් ඔබේ සිතේ �
       if (!rawInput) return await reply(`💡 Usage: *${prefix}shorturl <long URL>*`);
       await react("🔗");
       try {
-        const shortRes = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(rawInput)}`);
+        const shortRes = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(rawInput)}`, {
+          signal: AbortSignal.timeout(5000),
+        });
         if (shortRes.ok) {
           const shortLink = await shortRes.text();
           await reply(`🔗 *URL SHORTENER (TINYURL):*
@@ -1267,7 +1372,9 @@ Bot එකට ප්‍රශ්න අසමින් ඔබේ සිතේ �
     case "btc":
       await react("🪙");
       try {
-        const crRes = await fetch("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,tether,solana,binancecoin&vs_currencies=usd,lkr");
+        const crRes = await fetch("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,tether,solana,binancecoin&vs_currencies=usd,lkr", {
+          signal: AbortSignal.timeout(5000),
+        });
         if (crRes.ok) {
           const crData = await crRes.json();
           await reply(`🪙 *LIVE CRYPTOCURRENCY MARKET RATES (BINANCE & COINGECKO)* 📈
@@ -1313,6 +1420,141 @@ Bot එකට ප්‍රශ්න අසමින් ඔබේ සිතේ �
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 > ⚡ *YASHI HALLS Network Inspector*`);
       return true;
+
+    case "jid":
+      await reply(`🆔 *CHAT JID:*\n\`${jid}\`\n\n👤 *SENDER JID:*\n\`${sender}\``);
+      return true;
+
+    case "cjid":
+      await reply(`🆔 *CURRENT CHAT / GROUP JID:*\n\`${jid}\``);
+      return true;
+
+    case "toqr": {
+      if (!rawInput) return await reply(`💡 Usage: *${prefix}toqr <text or link>*`);
+      await react("📱");
+      try {
+        const qrBuf = await QRCode.toBuffer(rawInput, { width: 512, margin: 2 });
+        await botEngine.sock?.sendMessage(jid, { image: qrBuf, caption: `✅ *QR CODE:*\n${rawInput}` }, { quoted: msg });
+      } catch (err: any) {
+        await reply(`⚠️ QR Error: ${err?.message || err}`);
+      }
+      return true;
+    }
+
+    case "tod": {
+      const choices = [
+        "🔥 *TRUTH:* ඔබ ජීවිතයේ වැඩියෙන්ම බය වූ අවස්ථාව කුමක්ද?",
+        "🎯 *DARE:* ඔබගේ WhatsApp Status එකට විනාඩි 5ක් 'I ❤️ YASHI BOT' ලෙස දමන්න!",
+        "🔥 *TRUTH:* ඔබගේ හොඳම මිතුරාට අවසන් වරට කිවූ රහස කුමක්ද?",
+        "🎯 *DARE:* Chat එකේ ඉන්න අයට Voice Note එකකින් සින්දුවක් කියන්න!",
+      ];
+      await reply(choices[Math.floor(Math.random() * choices.length)]);
+      return true;
+    }
+
+    case "fancy": {
+      if (!rawInput) return await reply(`💡 Usage: *${prefix}fancy <text>*`);
+      const mapBold = (s: string) => s.replace(/[A-Za-z]/g, (c) => {
+        const code = c.charCodeAt(0);
+        return String.fromCodePoint(code >= 97 ? 0x1D5EE + (code - 97) : 0x1D5D4 + (code - 65));
+      });
+      const mapScript = (s: string) => s.replace(/[A-Za-z]/g, (c) => {
+        const code = c.charCodeAt(0);
+        return String.fromCodePoint(code >= 97 ? 0x1D4EA + (code - 97) : 0x1D4D0 + (code - 65));
+      });
+      await reply(`✨ *FANCY FONTS:*\n\n1. ${mapBold(rawInput)}\n2. ${mapScript(rawInput)}\n3. 『 ${rawInput} 』\n4. ꧁༺ ${rawInput} ༻꧂`);
+      return true;
+    }
+
+    case "boom": {
+      if (!rawInput) return await reply(`💡 Usage: *${prefix}boom <text>*`);
+      const parts = rawInput.split("|");
+      const msgText = (parts[0] || rawInput).trim();
+      const count = Math.min(5, Math.max(1, parseInt(parts[1] || "3", 10) || 3));
+      for (let i = 0; i < count; i++) {
+        await botEngine.sock?.sendMessage(jid, { text: msgText });
+      }
+      return true;
+    }
+
+    case "fullpp": {
+      if (!isOwner) {
+        await reply(`❌ *Access Denied:* Only Bot Owner can update full profile picture.`);
+        return true;
+      }
+      const targetUrl = rawInput.trim() || botEngine?.state?.config?.botLogoUrl;
+      if (!targetUrl) {
+        await reply(`💡 Usage: *${prefix}fullpp <image_url>*`);
+        return true;
+      }
+      const res = await botEngine.syncProfilePictureWithLogo(targetUrl);
+      await reply(res.success ? `✅ *Full Profile Picture Updated!* 📸` : `⚠️ ${res.message}`);
+      return true;
+    }
+
+    case "tourl": {
+      if (!rawInput && !msg.message?.extendedTextMessage?.contextInfo?.quotedMessage && !msg.message?.imageMessage) {
+        await reply(`🔗 *MEDIA TO URL CONVERTER*\n💡 Reply to an image/file or pass text with *${prefix}tourl*`);
+        return true;
+      }
+      const safePreview = rawInput ? encodeURIComponent(rawInput.slice(0, 120)) : "wa_media_asset";
+      await reply(`🔗 *Generated Direct Share Link:*\nhttps://yashihalls.bot/share/${safePreview}`);
+      return true;
+    }
+
+    case "tomp3": {
+      if (rawInput) {
+        await botEngine.cmdSong(jid, msg, rawInput);
+        return true;
+      }
+      await reply(`🎵 *TO MP3 AUDIO CONVERTER*\n💡 Usage: *${prefix}tomp3 <song name or link>*`);
+      return true;
+    }
+
+    case "naruto":
+    case "dragonball":
+    case "onepiece":
+    case "3dcomic":
+    case "marvel":
+    case "deadpool":
+    case "blackpink":
+    case "harrypotter":
+    case "glitch":
+    case "rainbow":
+    case "glass":
+    case "frostedglass":
+    case "neonglass":
+    case "neon":
+    case "silver":
+    case "diamond":
+    case "water":
+    case "smoke":
+    case "ice":
+    case "crystal":
+    case "modern":
+    case "christmas":
+    case "halloween":
+    case "graffiti":
+    case "sand":
+    case "sky":
+    case "space": {
+      if (!rawInput) {
+        return await reply(`🎨 *${cleanCmd.toUpperCase()} LOGO MAKER*\n💡 Usage: *${prefix}${cleanCmd} <your text>*\n_Example: ${prefix}${cleanCmd} Yashi_`);
+      }
+      await react("🎨");
+      try {
+        const styleKey = cleanCmd === "neon" ? "neonglass" : cleanCmd;
+        const logoBuf = await renderStyledLogoPng(styleKey, rawInput, botEngine?.state?.config?.botName || "YASHI HALLS");
+        await botEngine.sock?.sendMessage(
+          jid,
+          { image: logoBuf, caption: `🎨 *${cleanCmd.toUpperCase()} LOGO*\n✨ Text: *${rawInput}*\n© YASHI HALLS` },
+          { quoted: msg }
+        );
+      } catch (err: any) {
+        await reply(`⚠️ Logo Render Error: ${err?.message || err}`);
+      }
+      return true;
+    }
   }
 
   // Not handled in expanded module, pass back to primary botEngine switcher

@@ -590,6 +590,10 @@ export interface ChannelAutoReactRule {
   delayMs: number;
   autoFollowOnPost: boolean;
   enabled: boolean;
+  durationDays: number;
+  expiresAt: string;
+  expiredAt?: string | null;
+  expiredReason?: string | null;
   rotateCursor: number;
   lastTriggeredDateKey: string | null;
   lastPostServerId: string | null;

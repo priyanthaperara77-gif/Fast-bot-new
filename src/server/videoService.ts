@@ -910,29 +910,7 @@ export async function resolveVideo(
       }
     }
 
-    // Attempt A2: Direct yt-dlp on YouTube URL (fast fallback if host IP is unblocked)
-    if (ytSourceUrl) {
-      const ytDl = await downloadWithYtDlpMp4(ytSourceUrl, "yt", 10000, maxHeight);
-      if (ytDl?.buffer) {
-        return {
-          success: true,
-          videoUrl: ytSourceUrl,
-          buffer: ytDl.buffer,
-          title: ytDl.title || title,
-          duration: ytDl.duration || duration,
-          author: ytDl.author || author,
-          views,
-          thumbnailUrl: ytDl.thumbnailUrl || thumbnailUrl,
-          quality: maxHeight >= 720 ? "720p HD MP4" : "480p SD MP4",
-          sourceUrl: ytSourceUrl,
-          sizeBytes: ytDl.buffer.length,
-          fileSizeStr: `${(ytDl.buffer.length / (1024 * 1024)).toFixed(1)} MB`,
-          isDirectDownloadable: true,
-        };
-      }
-    }
-
-    // Attempt B: Cleaned Dailymotion mirror fallback if SaveTube was rate-limited or video restricted
+    // Attempt A2 + B lookup in parallel: fast yt-dlp YouTube probe alongside Dailymotion mirror search
     const cleanDmQuery = (q: string) =>
       q
         .replace(/[\[\(][^\]\)]*[\]\)]/g, " ")
@@ -946,13 +924,39 @@ export async function resolveVideo(
         ? cleanDmQuery(title)
         : cleanDmQuery(clean);
 
-    let dmMatch = searchTitleForDm ? await resolveDailymotionVideo(searchTitleForDm) : null;
+    const ytDlPromise = ytSourceUrl
+      ? downloadWithYtDlpMp4(ytSourceUrl, "yt", 4500, maxHeight)
+      : Promise.resolve(null);
+    const dmMatchPromise = searchTitleForDm
+      ? resolveDailymotionVideo(searchTitleForDm)
+      : Promise.resolve(null);
+
+    const ytDl = await ytDlPromise;
+    if (ytDl?.buffer) {
+      return {
+        success: true,
+        videoUrl: ytSourceUrl,
+        buffer: ytDl.buffer,
+        title: ytDl.title || title,
+        duration: ytDl.duration || duration,
+        author: ytDl.author || author,
+        views,
+        thumbnailUrl: ytDl.thumbnailUrl || thumbnailUrl,
+        quality: maxHeight >= 720 ? "720p HD MP4" : "480p SD MP4",
+        sourceUrl: ytSourceUrl,
+        sizeBytes: ytDl.buffer.length,
+        fileSizeStr: `${(ytDl.buffer.length / (1024 * 1024)).toFixed(1)} MB`,
+        isDirectDownloadable: true,
+      };
+    }
+
+    let dmMatch = await dmMatchPromise;
     if (!dmMatch && !/^https?:\/\//i.test(clean) && cleanDmQuery(clean) !== searchTitleForDm) {
       dmMatch = await resolveDailymotionVideo(cleanDmQuery(clean));
     }
 
     if (dmMatch) {
-      const dmDl = await downloadWithYtDlpMp4(dmMatch.url, "dm", 35000, maxHeight);
+      const dmDl = await downloadWithYtDlpMp4(dmMatch.url, "dm", 25000, maxHeight);
       if (dmDl?.buffer) {
         return {
           success: true,

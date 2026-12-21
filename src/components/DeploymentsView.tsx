@@ -13,7 +13,8 @@ import {
   Key,
   Link as LinkIcon,
   MessageSquareText,
-  Sparkles
+  Sparkles,
+  Sliders
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';

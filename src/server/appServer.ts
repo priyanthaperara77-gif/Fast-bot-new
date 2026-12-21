@@ -30,6 +30,15 @@ import {
   resetSingleReplySentRecipients,
   saveSingleReplyImageFromBase64,
 } from './singleReplyBotService';
+import {
+  loadCallSystemConfig,
+  saveCallSystemConfig,
+  saveCallMediaFromBase64,
+  deleteCallMediaSlot,
+  resolveCallAssetLocalPath,
+  COUNTRY_OPTIONS,
+  CallMediaSlot,
+} from './callSystemService';
 import { askGemini } from './geminiService';
 import { getPluginStatusList } from './pluginService';
 import { adminStore } from './adminStore';
@@ -666,7 +675,7 @@ async function startServer() {
         }
       } else if (TIER_RANK[currentPlan] > TIER_RANK[effectiveTier]) {
         engine.setPlan(effectiveTier);
-      } else if (currentPlan === 'mini' && (engine.state?.config?.antiLink || engine.state?.config?.antiSpam)) {
+      } else if (currentPlan === 'mini' && engine.state?.config?.antiLink) {
         engine.setPlan('mini');
       }
       const state = engine.getState();
@@ -749,7 +758,8 @@ async function startServer() {
       }
 
       const engine = getEngineForReq(req);
-      const result = await engine.requestPairingCode(cleanPhone);
+      const forceNew = Boolean(req.body?.forceNew);
+      const result = await engine.requestPairingCode(cleanPhone, forceNew);
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to request pairing code' });
@@ -978,15 +988,174 @@ async function startServer() {
       const effectiveTier = getEffectiveCallerTier(req);
       const { userId: _uid, plan: _ignoredPlan, ...configUpdates } = req.body || {};
 
+      if (configUpdates.menuStyle !== undefined) {
+        const ms = String(configUpdates.menuStyle).toLowerCase().trim();
+        if (ms !== 'ui' && ms !== 'button' && ms !== 'text') {
+          return res.status(400).json({ success: false, message: 'Invalid menuStyle. Expected ui, button, or text.' });
+        }
+        configUpdates.menuStyle = ms;
+      }
+
+      if (configUpdates.downloadTextEnabled !== undefined) {
+        configUpdates.downloadTextEnabled = Boolean(configUpdates.downloadTextEnabled);
+      }
+
+      const booleanKeys = [
+        'antiViewOnceEnabled',
+        'autoCaptureViewOnce',
+        'antiDeleteEnabled',
+        'antiEditEnabled',
+        'autoStatusReact',
+        'antiBadWord',
+        'antiSpam',
+        'antiFake',
+        'autoBlockRepeatCallers',
+        'autoTyping',
+        'autoRecording',
+        'alwaysOnline',
+        'ghostMode',
+        'autoReadMessages',
+        'autoReadStatus',
+        'callDetectorEnabled',
+      ];
+      for (const key of booleanKeys) {
+        if (configUpdates[key] !== undefined) {
+          configUpdates[key] = Boolean(configUpdates[key]);
+        }
+      }
+
+      if (configUpdates.antiDeleteTarget !== undefined) {
+        const target = String(configUpdates.antiDeleteTarget).toLowerCase().trim();
+        configUpdates.antiDeleteTarget = target === 'chat' ? 'chat' : 'owner';
+      }
+
+      if (configUpdates.antiFakeAllowedCodes !== undefined) {
+        const sanitizedCodes = String(configUpdates.antiFakeAllowedCodes)
+          .split(',')
+          .map((c) => c.replace(/\D/g, ''))
+          .filter(Boolean)
+          .slice(0, 20)
+          .join(',');
+        configUpdates.antiFakeAllowedCodes = sanitizedCodes || '94';
+      }
+
       if (effectiveTier === 'mini') {
         configUpdates.antiLink = false;
-        configUpdates.antiSpam = false;
       }
 
       const updated = engine.updateConfig(configUpdates);
       res.json({ success: true, data: updated });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to update config' });
+    }
+  });
+
+  // --- FULL CUSTOMISE AUTO CALL SYSTEM ENDPOINTS (isolated per customer) ---
+  app.get('/api/bot/calls/config', requireAuthenticatedUser, requireBusinessIfBusinessTenant, (req: Request, res: Response) => {
+    try {
+      const tenantId = resolveScopedUserId(req, 'primary');
+      const engine = getEngineForReq(req);
+      const config = loadCallSystemConfig(tenantId);
+      res.json({
+        success: true,
+        data: config,
+        countries: COUNTRY_OPTIONS,
+        recentCalls: engine.getState().recentCalls || [],
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to load call system config' });
+    }
+  });
+
+  app.post('/api/bot/calls/config', requireAuthenticatedUser, requireBusinessIfBusinessTenant, (req: Request, res: Response) => {
+    try {
+      const tenantId = resolveScopedUserId(req, 'primary');
+      const engine = getEngineForReq(req);
+      const { userId: _uid, ...updates } = req.body || {};
+      const updated = saveCallSystemConfig(tenantId, updates);
+      engine.updateConfig({ callDetectorEnabled: updated.enabled });
+      res.json({ success: true, data: updated });
+    } catch (err: any) {
+      res.status(400).json({ success: false, message: err?.message || 'Failed to save call system config' });
+    }
+  });
+
+  app.post('/api/bot/calls/upload-media', requireAuthenticatedUser, requireBusinessIfBusinessTenant, (req: Request, res: Response) => {
+    try {
+      const tenantId = resolveScopedUserId(req, 'primary');
+      const { slot, base64Data, originalName } = req.body || {};
+      const validSlot = slot === 'voiceAnswer' || slot === 'videoAnswer' || slot === 'declineVoice';
+      if (!validSlot) {
+        return res.status(400).json({ success: false, message: 'Invalid slot. Expected voiceAnswer, videoAnswer, or declineVoice.' });
+      }
+      if (!base64Data || typeof base64Data !== 'string') {
+        return res.status(400).json({ success: false, message: 'base64Data is required.' });
+      }
+      const saved = saveCallMediaFromBase64(tenantId, slot as CallMediaSlot, base64Data, originalName);
+      res.json({ success: true, asset: saved.asset, data: saved.config });
+    } catch (err: any) {
+      res.status(400).json({ success: false, message: err?.message || 'Failed to upload call media' });
+    }
+  });
+
+  app.delete('/api/bot/calls/media/:slot', requireAuthenticatedUser, requireBusinessIfBusinessTenant, (req: Request, res: Response) => {
+    try {
+      const tenantId = resolveScopedUserId(req, 'primary');
+      const slot = String(req.params.slot || '');
+      if (slot !== 'voiceAnswer' && slot !== 'videoAnswer' && slot !== 'declineVoice') {
+        return res.status(400).json({ success: false, message: 'Invalid media slot.' });
+      }
+      const updated = deleteCallMediaSlot(tenantId, slot as CallMediaSlot);
+      res.json({ success: true, data: updated });
+    } catch (err: any) {
+      res.status(400).json({ success: false, message: err?.message || 'Failed to remove call media' });
+    }
+  });
+
+  app.get('/api/bot/calls/assets/:tenant/:filename', (req: Request, res: Response) => {
+    try {
+      const safeTenant = String(req.params.tenant || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeFile = path.basename(String(req.params.filename || ''));
+      const fullPath = resolveCallAssetLocalPath(safeTenant, safeFile);
+      if (!fullPath) {
+        return res.status(404).send('Asset not found');
+      }
+      const ext = path.extname(safeFile).toLowerCase();
+      const mimeMap: Record<string, string> = {
+        '.mp3': 'audio/mpeg',
+        '.ogg': 'audio/ogg',
+        '.opus': 'audio/opus',
+        '.m4a': 'audio/mp4',
+        '.wav': 'audio/wav',
+        '.webm': 'video/webm',
+        '.mp4': 'video/mp4',
+        '.mov': 'video/quicktime',
+      };
+      const contentType = mimeMap[ext] || 'application/octet-stream';
+      const stat = fs.statSync(fullPath);
+      const range = req.headers.range;
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      if (range) {
+        const parts = range.replace(/bytes=/, '').split('-');
+        const start = parseInt(parts[0], 10);
+        const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start >= stat.size || end >= stat.size || start > end) {
+          res.status(416).setHeader('Content-Range', `bytes */${stat.size}`).end();
+          return;
+        }
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        res.setHeader('Content-Type', contentType);
+        fs.createReadStream(fullPath, { start, end }).pipe(res);
+      } else {
+        res.setHeader('Content-Length', String(stat.size));
+        res.setHeader('Content-Type', contentType);
+        fs.createReadStream(fullPath).pipe(res);
+      }
+    } catch {
+      res.status(500).send('Failed to serve asset');
     }
   });
 
@@ -3225,6 +3394,8 @@ async function startServer() {
         maxBots,
         delayMs,
         autoFollowOnPost,
+        durationDays,
+        skipIfActiveExists,
       } = req.body || {};
 
       const result = await channelBoostService.createAutoRule({
@@ -3238,6 +3409,8 @@ async function startServer() {
         maxBots: typeof maxBots === 'number' ? maxBots : Number(maxBots) || undefined,
         delayMs: typeof delayMs === 'number' ? delayMs : Number(delayMs) || 2500,
         autoFollowOnPost: autoFollowOnPost !== false,
+        durationDays: typeof durationDays === 'number' ? durationDays : Number(durationDays) || 30,
+        skipIfActiveExists: Boolean(skipIfActiveExists),
         adminEmail,
       });
 
@@ -3255,11 +3428,29 @@ async function startServer() {
       const adminEmail = (req as any).adminEmail || 'admin';
       const result = channelBoostService.toggleAutoRule(String(req.params.id || ''), adminEmail);
       if (!result.success) {
-        return res.status(404).json(result);
+        return res.status(400).json(result);
       }
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to toggle rule' });
+    }
+  });
+
+  app.post('/api/admin/channel-boost/auto-rules/:id/renew', verifyAdmin, (req: Request, res: Response) => {
+    try {
+      const adminEmail = (req as any).adminEmail || 'admin';
+      const durationDays = Number(req.body?.durationDays) || 30;
+      const result = channelBoostService.renewAutoRule(
+        String(req.params.id || ''),
+        durationDays,
+        adminEmail
+      );
+      if (!result.success) {
+        return res.status(404).json(result);
+      }
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to renew auto-react rule' });
     }
   });
 

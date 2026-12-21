@@ -20,13 +20,23 @@ import {
   Music,
   Eye,
   EyeOff,
-  Save
+  Save,
+  Layers,
+  MousePointerClick,
+  FileText,
+  Sliders,
+  ShieldAlert,
+  Ghost,
+  PhoneOff,
+  Radio,
+  Keyboard
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
 import { ThemeMode } from '../types';
 import { soundFX } from '../utils/sound';
 import { withAuthHeaders } from '../utils/authHeaders';
+import { CallSystemPanel } from './CallSystemPanel';
 
 export const SettingsView: React.FC = () => {
   const { 
@@ -57,6 +67,35 @@ export const SettingsView: React.FC = () => {
   const [isSavingToken, setIsSavingToken] = useState(false);
   const [tokenSaved, setTokenSaved] = useState(false);
 
+  // Bot Menu & Download Text System State
+  const [menuStyle, setMenuStyle] = useState<'ui' | 'button' | 'text'>('ui');
+  const [downloadTextEnabled, setDownloadTextEnabled] = useState(true);
+  const [isSavingBotDisplay, setIsSavingBotDisplay] = useState(false);
+
+  // Bot Privacy, Recovery, Security & Presence State (MINI & PRO)
+  const [botFeatures, setBotFeatures] = useState({
+    antiDeleteEnabled: true,
+    antiDeleteTarget: 'owner' as 'owner' | 'chat',
+    antiViewOnceEnabled: true,
+    autoCaptureViewOnce: false,
+    antiEditEnabled: true,
+    autoReadStatus: true,
+    autoStatusReact: false,
+    antiBadWord: false,
+    antiSpam: false,
+    antiFake: false,
+    antiFakeAllowedCodes: '94',
+    callDetectorEnabled: true,
+    autoBlockRepeatCallers: false,
+    autoTyping: false,
+    autoRecording: false,
+    alwaysOnline: false,
+    ghostMode: false,
+    autoReadMessages: false,
+  });
+  const [fakeCodesInput, setFakeCodesInput] = useState('94');
+  const [isSavingFeature, setIsSavingFeature] = useState(false);
+
   React.useEffect(() => {
     fetch('/api/voice-replies/customer', {
       headers: withAuthHeaders(),
@@ -74,12 +113,80 @@ export const SettingsView: React.FC = () => {
     })
       .then((res) => res.json())
       .then((data) => {
-        if (data.success && data.data?.businessBotToken) {
-          setBusinessBotToken(data.data.businessBotToken);
+        if (data.success && data.data) {
+          const d = data.data;
+          if (d.businessBotToken) {
+            setBusinessBotToken(d.businessBotToken);
+          }
+          if (d.menuStyle === 'ui' || d.menuStyle === 'button' || d.menuStyle === 'text') {
+            setMenuStyle(d.menuStyle);
+          }
+          if (typeof d.downloadTextEnabled === 'boolean') {
+            setDownloadTextEnabled(d.downloadTextEnabled);
+          }
+          setBotFeatures((prev) => ({
+            antiDeleteEnabled: typeof d.antiDeleteEnabled === 'boolean' ? d.antiDeleteEnabled : prev.antiDeleteEnabled,
+            antiDeleteTarget: d.antiDeleteTarget === 'chat' ? 'chat' : 'owner',
+            antiViewOnceEnabled: typeof d.antiViewOnceEnabled === 'boolean' ? d.antiViewOnceEnabled : prev.antiViewOnceEnabled,
+            autoCaptureViewOnce: typeof d.autoCaptureViewOnce === 'boolean' ? d.autoCaptureViewOnce : prev.autoCaptureViewOnce,
+            antiEditEnabled: typeof d.antiEditEnabled === 'boolean' ? d.antiEditEnabled : prev.antiEditEnabled,
+            autoReadStatus: typeof d.autoReadStatus === 'boolean' ? d.autoReadStatus : prev.autoReadStatus,
+            autoStatusReact: typeof d.autoStatusReact === 'boolean' ? d.autoStatusReact : prev.autoStatusReact,
+            antiBadWord: typeof d.antiBadWord === 'boolean' ? d.antiBadWord : prev.antiBadWord,
+            antiSpam: typeof d.antiSpam === 'boolean' ? d.antiSpam : prev.antiSpam,
+            antiFake: typeof d.antiFake === 'boolean' ? d.antiFake : prev.antiFake,
+            antiFakeAllowedCodes: typeof d.antiFakeAllowedCodes === 'string' && d.antiFakeAllowedCodes.trim() ? d.antiFakeAllowedCodes : prev.antiFakeAllowedCodes,
+            callDetectorEnabled: typeof d.callDetectorEnabled === 'boolean' ? d.callDetectorEnabled : prev.callDetectorEnabled,
+            autoBlockRepeatCallers: typeof d.autoBlockRepeatCallers === 'boolean' ? d.autoBlockRepeatCallers : prev.autoBlockRepeatCallers,
+            autoTyping: typeof d.autoTyping === 'boolean' ? d.autoTyping : prev.autoTyping,
+            autoRecording: typeof d.autoRecording === 'boolean' ? d.autoRecording : prev.autoRecording,
+            alwaysOnline: typeof d.alwaysOnline === 'boolean' ? d.alwaysOnline : prev.alwaysOnline,
+            ghostMode: typeof d.ghostMode === 'boolean' ? d.ghostMode : prev.ghostMode,
+            autoReadMessages: typeof d.autoReadMessages === 'boolean' ? d.autoReadMessages : prev.autoReadMessages,
+          }));
+          if (typeof d.antiFakeAllowedCodes === 'string' && d.antiFakeAllowedCodes.trim()) {
+            setFakeCodesInput(d.antiFakeAllowedCodes);
+          }
         }
       })
       .catch(() => {});
   }, [effectiveUserId]);
+
+  const handleUpdateBotFeatures = async (updates: Partial<typeof botFeatures>, label: string) => {
+    soundFX.playClick();
+    const prev = { ...botFeatures };
+    setBotFeatures((curr) => ({ ...curr, ...updates }));
+    setIsSavingFeature(true);
+    try {
+      const res = await fetch('/api/bot/config', {
+        method: 'POST',
+        headers: withAuthHeaders({
+          'Content-Type': 'application/json',
+          'x-user-id': effectiveUserId,
+        }),
+        body: JSON.stringify({
+          ...updates,
+          userId: effectiveUserId,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        soundFX.playSuccess();
+        if (typeof data.data?.antiFakeAllowedCodes === 'string') {
+          setFakeCodesInput(data.data.antiFakeAllowedCodes);
+        }
+        addToast(label, 'success');
+      } else {
+        setBotFeatures(prev);
+        addToast(data.message || 'Failed to update bot setting', 'error');
+      }
+    } catch {
+      setBotFeatures(prev);
+      addToast('Failed to update bot setting', 'error');
+    } finally {
+      setIsSavingFeature(false);
+    }
+  };
 
   const handleToggleVoiceAutoReply = async () => {
     const nextState = !voiceAutoReplyEnabled;
@@ -114,6 +221,58 @@ export const SettingsView: React.FC = () => {
   const handleThemeChange = (t: ThemeMode) => {
     soundFX.playClick();
     setTheme(t);
+  };
+
+  const handleUpdateBotDisplayConfig = async (updates: { menuStyle?: 'ui' | 'button' | 'text'; downloadTextEnabled?: boolean }) => {
+    soundFX.playClick();
+    const prevStyle = menuStyle;
+    const prevDlText = downloadTextEnabled;
+    if (updates.menuStyle !== undefined) setMenuStyle(updates.menuStyle);
+    if (updates.downloadTextEnabled !== undefined) setDownloadTextEnabled(updates.downloadTextEnabled);
+    setIsSavingBotDisplay(true);
+    try {
+      const res = await fetch('/api/bot/config', {
+        method: 'POST',
+        headers: withAuthHeaders({
+          'Content-Type': 'application/json',
+          'x-user-id': effectiveUserId,
+        }),
+        body: JSON.stringify({
+          ...updates,
+          userId: effectiveUserId,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        soundFX.playSuccess();
+        if (updates.menuStyle !== undefined) {
+          const label =
+            updates.menuStyle === 'button'
+              ? 'WhatsApp Button System'
+              : updates.menuStyle === 'text'
+              ? 'Clean Text System'
+              : 'UI Card System';
+          addToast(`Bot Menu System switched to ${label}`, 'success');
+        } else if (updates.downloadTextEnabled !== undefined) {
+          addToast(
+            updates.downloadTextEnabled
+              ? 'Download Text Status & Captions enabled'
+              : 'Download Text Status disabled in UI Card mode',
+            updates.downloadTextEnabled ? 'success' : 'info'
+          );
+        }
+      } else {
+        setMenuStyle(prevStyle);
+        setDownloadTextEnabled(prevDlText);
+        addToast(data.message || 'Failed to save bot display setting', 'error');
+      }
+    } catch {
+      setMenuStyle(prevStyle);
+      setDownloadTextEnabled(prevDlText);
+      addToast('Failed to update bot display setting', 'error');
+    } finally {
+      setIsSavingBotDisplay(false);
+    }
   };
 
   const handleSaveBusinessToken = async (e: React.FormEvent) => {
@@ -634,6 +793,355 @@ export const SettingsView: React.FC = () => {
                 : '3 Voice Notes / 2 MB per file'}
             </span>
           </div>
+        </div>
+      </motion.div>
+
+      {/* Bot Menu & Button System */}
+      <motion.div
+        whileHover={{ scale: 1.01 }}
+        transition={{ duration: 0.2 }}
+        className="rounded-3xl bg-[#111822]/90 backdrop-blur-md border border-emerald-500/25 p-5 shadow-lg space-y-4"
+      >
+        <div>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 mb-1">
+              <div className="w-6 h-6 rounded bg-emerald-500/10 flex items-center justify-center text-emerald-400">
+                <Sliders className="w-3.5 h-3.5" />
+              </div>
+              <span className="text-xs font-mono tracking-wider text-emerald-300 uppercase">
+                // BOT INTERFACE &amp; DOWNLOADS
+              </span>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300 uppercase tracking-wider">
+              {menuStyle === 'button' ? 'BUTTON MODE' : menuStyle === 'text' ? 'TEXT MODE' : 'UI MODE'}
+            </span>
+          </div>
+          <h3 className="text-base font-bold text-white">
+            Menu &amp; Button System (UI + බටන් පද්ධතිය)
+          </h3>
+          <p className="text-xs text-slate-400">
+            Keep Android UI App Cards intact or switch default menus &amp; download pickers to interactive WhatsApp Buttons.
+          </p>
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-[#15202c] border border-[#223345] space-y-3">
+          <div>
+            <div className="text-xs font-semibold text-slate-200">Default Bot Menu System</div>
+            <div className="text-[11px] text-slate-400 mt-0.5">
+              Users can still switch per chat anytime via <span className="font-mono text-emerald-300">.btn on</span>, <span className="font-mono text-emerald-300">.ui on</span>, or <span className="font-mono text-emerald-300">.ui off</span>.
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 p-1.5 bg-[#101720] rounded-2xl border border-[#1c2736] relative">
+            {([
+              { id: 'ui', label: 'UI Cards', Icon: Layers },
+              { id: 'button', label: 'Buttons', Icon: MousePointerClick },
+              { id: 'text', label: 'Clean Text', Icon: FileText },
+            ] as const).map(({ id, label, Icon }) => {
+              const isSelected = menuStyle === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={isSavingBotDisplay}
+                  onClick={() => handleUpdateBotDisplayConfig({ menuStyle: id })}
+                  className={`relative flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-xl text-xs font-semibold transition-colors z-10 cursor-pointer disabled:opacity-60 ${
+                    isSelected ? 'text-emerald-400' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {isSelected && (
+                    <motion.div
+                      layoutId="bot-menu-style-active"
+                      className="absolute inset-0 bg-[#182330] rounded-xl border border-emerald-500/40 shadow-md -z-10"
+                      transition={{ type: 'spring', stiffness: 450, damping: 30 }}
+                    />
+                  )}
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="text-[11px] text-slate-400 pt-0.5">
+            {menuStyle === 'ui' && 'Android clients receive interactive HTML UI App Cards; other devices receive clean formatted text.'}
+            {menuStyle === 'button' && 'All chats receive native WhatsApp Quick-Reply Buttons and Dropdown Category Drawers.'}
+            {menuStyle === 'text' && 'All chats receive fast, clean formatted WhatsApp text menus without HTML cards or buttons.'}
+          </p>
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-[#15202c] border border-[#223345] flex items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-semibold text-slate-200">Download Text Status &amp; Captions</div>
+            <div className="text-[11px] text-slate-400 mt-0.5">
+              Send live clean text progress (Downloading → Uploading → Completed) for songs, films, videos, and files even in UI Mode.
+            </div>
+          </div>
+          <motion.button
+            whileTap={{ scale: 0.9 }}
+            type="button"
+            disabled={isSavingBotDisplay}
+            onClick={() => handleUpdateBotDisplayConfig({ downloadTextEnabled: !downloadTextEnabled })}
+            className={`w-12 h-6.5 rounded-full transition-colors p-1 relative shrink-0 cursor-pointer disabled:opacity-60 ${
+              downloadTextEnabled ? 'bg-emerald-500' : 'bg-slate-700'
+            }`}
+          >
+            <motion.div
+              animate={{ x: downloadTextEnabled ? 22 : 0 }}
+              transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+              className="w-4.5 h-4.5 rounded-full bg-white shadow-md"
+            />
+          </motion.button>
+        </div>
+      </motion.div>
+
+      {/* Privacy, Recovery & Security Shield (MINI & PRO) */}
+      <motion.div
+        whileHover={{ scale: 1.01 }}
+        transition={{ duration: 0.2 }}
+        className="rounded-3xl bg-[#111822]/90 backdrop-blur-md border border-cyan-500/25 p-5 shadow-lg space-y-4"
+      >
+        <div>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 mb-1">
+              <div className="w-6 h-6 rounded bg-cyan-500/10 flex items-center justify-center text-cyan-400">
+                <ShieldAlert className="w-3.5 h-3.5" />
+              </div>
+              <span className="text-xs font-mono tracking-wider text-cyan-300 uppercase">
+                // PRIVACY &amp; SECURITY
+              </span>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono font-bold text-emerald-300 uppercase tracking-wider">
+              MINI &amp; PRO
+            </span>
+          </div>
+          <h3 className="text-base font-bold text-white">
+            Privacy, Recovery &amp; Security Shield
+          </h3>
+          <p className="text-xs text-slate-400">
+            Real Anti-Delete, Anti-View Once, Anti-Edit, Status Saver/React, Anti-Spam, Anti-Bad Word, Anti-Fake &amp; Call Guard.
+          </p>
+        </div>
+
+        {/* Recovery Delivery Target */}
+        <div className="p-3.5 rounded-2xl bg-[#15202c] border border-[#223345] space-y-2.5">
+          <div>
+            <div className="text-xs font-semibold text-slate-200">Recovery Alert Destination</div>
+            <div className="text-[11px] text-slate-400 mt-0.5">
+              Where Anti-Delete, Anti-Edit &amp; Auto View-Once captures are sent.
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 p-1 bg-[#101720] rounded-xl border border-[#1c2736]">
+            {([
+              { id: 'owner', label: 'Owner Inbox' },
+              { id: 'chat', label: 'Same Chat' },
+            ] as const).map(({ id, label }) => {
+              const active = botFeatures.antiDeleteTarget === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={isSavingFeature}
+                  onClick={() => handleUpdateBotFeatures({ antiDeleteTarget: id }, `Recovery alerts set to ${label}`)}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+                    active ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'text-slate-400 hover:text-white border border-transparent'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          {([
+            { key: 'antiDeleteEnabled', title: 'Anti-Delete Recovery', desc: 'Recover deleted text, photos, videos, voice notes & files (.antidelete)', color: 'bg-cyan-500' },
+            { key: 'antiViewOnceEnabled', title: 'Anti View-Once Unlock', desc: 'Reply to any View-Once media with .vv / .vo to unlock permanently', color: 'bg-cyan-500' },
+            { key: 'autoCaptureViewOnce', title: 'Auto-Capture View-Once', desc: 'Automatically save incoming View-Once media without replying', color: 'bg-emerald-500' },
+            { key: 'antiEditEnabled', title: 'Anti-Edit Detection', desc: 'Capture original vs. edited message text automatically (.antiedit)', color: 'bg-cyan-500' },
+            { key: 'autoReadStatus', title: 'Auto Status View', desc: 'Automatically view incoming WhatsApp statuses', color: 'bg-emerald-500' },
+            { key: 'autoStatusReact', title: 'Auto Status React', desc: 'React to viewed WhatsApp statuses with random emojis (.statusreact)', color: 'bg-emerald-500' },
+            { key: 'antiBadWord', title: 'Anti-Bad Word Filter', desc: 'Delete offensive Sinhala/Singlish/English messages & kick on 3rd strike', color: 'bg-rose-500' },
+            { key: 'antiSpam', title: 'Anti-Spam / Flood Guard', desc: 'Stop rapid message flooding in groups (unlocked for MINI & PRO)', color: 'bg-amber-500' },
+            { key: 'autoBlockRepeatCallers', title: 'Auto-Block Repeat Callers', desc: 'Reject calls & auto-block callers on the 2nd+ attempt (.anticall block)', color: 'bg-rose-500' },
+          ] as const).map((item) => {
+            const checked = Boolean(botFeatures[item.key]);
+            return (
+              <div key={item.key} className="p-3 rounded-2xl bg-[#15202c] border border-[#223345] flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-200">{item.title}</div>
+                  <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">{item.desc}</div>
+                </div>
+                <motion.button
+                  whileTap={{ scale: 0.9 }}
+                  type="button"
+                  disabled={isSavingFeature}
+                  onClick={() =>
+                    handleUpdateBotFeatures(
+                      { [item.key]: !checked },
+                      `${item.title} ${!checked ? 'enabled' : 'disabled'}`
+                    )
+                  }
+                  className={`w-12 h-6.5 rounded-full transition-colors p-1 relative shrink-0 cursor-pointer disabled:opacity-60 ${
+                    checked ? item.color : 'bg-slate-700'
+                  }`}
+                >
+                  <motion.div
+                    animate={{ x: checked ? 22 : 0 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+                    className="w-4.5 h-4.5 rounded-full bg-white shadow-md"
+                  />
+                </motion.button>
+              </div>
+            );
+          })}
+
+          {/* Anti-Fake Numbers + Country Codes */}
+          <div className="p-3.5 rounded-2xl bg-[#15202c] border border-[#223345] space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                  <PhoneOff className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Anti-Fake Numbers Guard</span>
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  Auto-remove joining group members outside allowed country codes.
+                </div>
+              </div>
+              <motion.button
+                whileTap={{ scale: 0.9 }}
+                type="button"
+                disabled={isSavingFeature}
+                onClick={() =>
+                  handleUpdateBotFeatures(
+                    { antiFake: !botFeatures.antiFake },
+                    `Anti-Fake Guard ${!botFeatures.antiFake ? 'enabled' : 'disabled'}`
+                  )
+                }
+                className={`w-12 h-6.5 rounded-full transition-colors p-1 relative shrink-0 cursor-pointer disabled:opacity-60 ${
+                  botFeatures.antiFake ? 'bg-rose-500' : 'bg-slate-700'
+                }`}
+              >
+                <motion.div
+                  animate={{ x: botFeatures.antiFake ? 22 : 0 }}
+                  transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+                  className="w-4.5 h-4.5 rounded-full bg-white shadow-md"
+                />
+              </motion.button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={fakeCodesInput}
+                onChange={(e) => setFakeCodesInput(e.target.value)}
+                placeholder="94,44,1"
+                className="flex-1 bg-[#0d141e] border border-[#253648] rounded-xl px-3 py-2 text-xs text-cyan-300 font-mono placeholder-slate-600 focus:outline-none focus:border-cyan-500"
+              />
+              <button
+                type="button"
+                disabled={isSavingFeature}
+                onClick={() =>
+                  handleUpdateBotFeatures(
+                    { antiFakeAllowedCodes: fakeCodesInput.trim() || '94' },
+                    `Allowed country codes saved (${fakeCodesInput.trim() || '94'})`
+                  )
+                }
+                className="px-3.5 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-300 text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                Save Codes
+              </button>
+            </div>
+          </div>
+        </div>
+      </motion.div>
+
+      {/* Full Customise Auto Call System */}
+      <CallSystemPanel effectiveUserId={effectiveUserId} addToast={addToast} />
+
+      {/* Presence & Ghost Mode Card */}
+      <motion.div
+        whileHover={{ scale: 1.01 }}
+        transition={{ duration: 0.2 }}
+        className="rounded-3xl bg-[#111822]/90 backdrop-blur-md border border-purple-500/25 p-5 shadow-lg space-y-4"
+      >
+        <div>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 mb-1">
+              <div className="w-6 h-6 rounded bg-purple-500/10 flex items-center justify-center text-purple-400">
+                <Ghost className="w-3.5 h-3.5" />
+              </div>
+              <span className="text-xs font-mono tracking-wider text-purple-300 uppercase">
+                // PRESENCE &amp; GHOST
+              </span>
+            </div>
+            <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider border ${
+              botFeatures.ghostMode
+                ? 'bg-purple-500/20 border-purple-500/40 text-purple-200'
+                : 'bg-slate-800 border-slate-700 text-slate-400'
+            }`}>
+              {botFeatures.ghostMode ? 'STEALTH ON' : 'NORMAL'}
+            </span>
+          </div>
+          <h3 className="text-base font-bold text-white">
+            Presence &amp; Ghost Mode Controls
+          </h3>
+          <p className="text-xs text-slate-400">
+            Control typing/recording indicators, online status, blue ticks, and stealth mode.
+          </p>
+        </div>
+
+        <div className="space-y-2.5">
+          {([
+            { key: 'ghostMode', title: 'Ghost Mode (Stealth)', desc: 'Hide online presence, typing, recording & blue ticks (.ghost on)', Icon: Ghost, color: 'bg-purple-500' },
+            { key: 'alwaysOnline', title: 'Always Online', desc: 'Keep WhatsApp presence shown as Online 24/7 (.alwaysonline on)', Icon: Radio, color: 'bg-emerald-500' },
+            { key: 'autoTyping', title: 'Auto Typing Indicator', desc: 'Show "typing..." while processing messages (.autotyping on)', Icon: Keyboard, color: 'bg-emerald-500' },
+            { key: 'autoRecording', title: 'Auto Recording Indicator', desc: 'Show "recording audio..." on incoming messages (.autorecord on)', Icon: Mic, color: 'bg-emerald-500' },
+            { key: 'autoReadMessages', title: 'Auto Read Messages (Blue Ticks)', desc: 'Automatically mark incoming chats as read when Ghost Mode is off', Icon: Check, color: 'bg-cyan-500' },
+          ] as const).map(({ key, title, desc, Icon, color }) => {
+            const checked = Boolean(botFeatures[key]);
+            const extraUpdates =
+              key === 'autoTyping' && !checked
+                ? { autoRecording: false }
+                : key === 'autoRecording' && !checked
+                ? { autoTyping: false }
+                : key === 'ghostMode' && !checked
+                ? { alwaysOnline: false }
+                : key === 'alwaysOnline' && !checked
+                ? { ghostMode: false }
+                : {};
+            return (
+              <div key={key} className="p-3 rounded-2xl bg-[#15202c] border border-[#223345] flex items-center justify-between gap-3">
+                <div className="min-w-0 flex items-start gap-2.5">
+                  <Icon className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-200">{title}</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">{desc}</div>
+                  </div>
+                </div>
+                <motion.button
+                  whileTap={{ scale: 0.9 }}
+                  type="button"
+                  disabled={isSavingFeature}
+                  onClick={() =>
+                    handleUpdateBotFeatures(
+                      { [key]: !checked, ...extraUpdates },
+                      `${title} ${!checked ? 'enabled' : 'disabled'}`
+                    )
+                  }
+                  className={`w-12 h-6.5 rounded-full transition-colors p-1 relative shrink-0 cursor-pointer disabled:opacity-60 ${
+                    checked ? color : 'bg-slate-700'
+                  }`}
+                >
+                  <motion.div
+                    animate={{ x: checked ? 22 : 0 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+                    className="w-4.5 h-4.5 rounded-full bg-white shadow-md"
+                  />
+                </motion.button>
+              </div>
+            );
+          })}
         </div>
       </motion.div>
 

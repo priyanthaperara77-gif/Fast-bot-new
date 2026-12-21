@@ -621,11 +621,6 @@ export const PairingView: React.FC = () => {
                       alt="WhatsApp QR Code" 
                       className="w-56 h-56 object-contain rounded-xl"
                     />
-                    <motion.div
-                      animate={{ y: [-90, 90] }}
-                      transition={{ duration: 1.6, repeat: Infinity, repeatType: 'reverse', ease: 'easeInOut' }}
-                      className="absolute left-0 right-0 h-1 bg-cyan-500 shadow-[0_0_12px_rgba(6,182,212,1)]"
-                    />
                   </div>
                 ) : (
                   <div className="w-56 h-56 bg-slate-950 p-3 rounded-xl flex flex-col items-center justify-center relative overflow-hidden text-center space-y-2">

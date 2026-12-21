@@ -44,6 +44,9 @@ const DEFAULT_DB: ChannelBoostDb = {
   seenPostKeys: [],
 };
 
+const DEFAULT_AUTO_RULE_DURATION_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const getTodayDateKey = (): string => {
@@ -120,11 +123,19 @@ class ChannelBoostService {
   private stopRequestedJobIds = new Set<string>();
   private seenPostSet = new Set<string>();
   private processingQueue: Promise<void> = Promise.resolve();
+  private expiryTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
     this.db = this.loadDb();
     for (const k of this.db.seenPostKeys || []) {
       this.seenPostSet.add(k);
+    }
+    this.expireElapsedAutoRules();
+    this.expiryTimer = setInterval(() => {
+      this.expireElapsedAutoRules();
+    }, 60_000);
+    if (typeof (this.expiryTimer as any)?.unref === 'function') {
+      (this.expiryTimer as any).unref();
     }
   }
 
@@ -166,6 +177,57 @@ class ChannelBoostService {
     } catch (err) {
       console.warn('[ChannelBoost] Failed to persist DB:', err);
     }
+  }
+
+  /**
+   * Automatically cancels any channel auto-react monitor rule once its duration (default 30 days / 1 month) ends.
+   */
+  public expireElapsedAutoRules(): number {
+    if (!Array.isArray(this.db.autoRules) || this.db.autoRules.length === 0) return 0;
+    const nowMs = Date.now();
+    let changed = false;
+    let newlyExpired = 0;
+
+    for (const rule of this.db.autoRules) {
+      if (typeof rule.durationDays !== 'number' || !Number.isFinite(rule.durationDays) || rule.durationDays <= 0) {
+        rule.durationDays = DEFAULT_AUTO_RULE_DURATION_DAYS;
+        changed = true;
+      }
+
+      let expiryMs = Date.parse(rule.expiresAt || '');
+      if (!Number.isFinite(expiryMs)) {
+        const createdMs = Date.parse(rule.createdAt || '') || nowMs;
+        expiryMs = createdMs + rule.durationDays * DAY_MS;
+        rule.expiresAt = new Date(expiryMs).toISOString();
+        changed = true;
+      }
+
+      if (nowMs >= expiryMs) {
+        if (rule.enabled || !rule.expiredAt) {
+          if (rule.enabled) newlyExpired++;
+          rule.enabled = false;
+          rule.expiredAt = rule.expiredAt || new Date(nowMs).toISOString();
+          rule.expiredReason =
+            rule.expiredReason ||
+            `Auto-cancelled after ${rule.durationDays} ${rule.durationDays === 1 ? 'day' : 'days'}`;
+          changed = true;
+
+          if (newlyExpired > 0) {
+            adminStore.addAuditLog(
+              'SYSTEM_AUTO_EXPIRY',
+              'CHANNEL_AUTO_RULE_AUTO_CANCELLED',
+              `Auto-cancelled ${rule.durationDays}-day auto-react monitor for "${rule.channelName}" (${rule.newsletterJid}).`,
+              rule.id
+            );
+          }
+        }
+      }
+    }
+
+    if (changed) {
+      this.saveDb();
+    }
+    return newlyExpired;
   }
 
   public collectOnlineFleetBots(): Array<{
@@ -371,6 +433,7 @@ class ChannelBoostService {
   }
 
   public getStats(): ChannelBoostStats {
+    this.expireElapsedAutoRules();
     const fleetCount = this.collectOnlineFleetBots().length;
     const totalAttemptedActions = this.db.history.reduce(
       (acc, job) =>
@@ -404,6 +467,7 @@ class ChannelBoostService {
   }
 
   public getDashboardState(): ChannelBoostDashboardState {
+    this.expireElapsedAutoRules();
     return {
       fleetBots: this.collectOnlineFleetBots().map((b) => b.meta),
       stats: this.getStats(),
@@ -690,8 +754,12 @@ class ChannelBoostService {
     maxBots?: number;
     delayMs?: number;
     autoFollowOnPost?: boolean;
+    durationDays?: number;
+    skipIfActiveExists?: boolean;
     adminEmail: string;
-  }): Promise<{ success: boolean; rule?: ChannelAutoReactRule; message?: string }> {
+  }): Promise<{ success: boolean; rule?: ChannelAutoReactRule; alreadyActive?: boolean; message?: string }> {
+    this.expireElapsedAutoRules();
+
     const cleanEmojis = (Array.isArray(params.emojis) ? params.emojis : [])
       .map((e) => String(e || '').trim())
       .filter(Boolean)
@@ -706,14 +774,34 @@ class ChannelBoostService {
       return { success: false, message: resolved.message || 'Invalid channel URL.' };
     }
 
+    if (params.skipIfActiveExists) {
+      const existingActive = this.db.autoRules.find(
+        (r) =>
+          r.enabled &&
+          r.newsletterJid === resolved.data!.newsletterJid &&
+          Date.parse(r.expiresAt) > Date.now()
+      );
+      if (existingActive) {
+        return { success: true, rule: existingActive, alreadyActive: true };
+      }
+    }
+
     const targets = this.selectTargetBots(
       params.botPoolMode || 'ALL_ONLINE',
       params.selectedSessionIds || [],
       params.maxBots
     );
 
+    const safeDurationDays = Math.max(
+      1,
+      Math.min(365, Math.round(Number(params.durationDays) || DEFAULT_AUTO_RULE_DURATION_DAYS))
+    );
+    const nowMs = Date.now();
+    const createdAtIso = new Date(nowMs).toISOString();
+    const expiresAtIso = new Date(nowMs + safeDurationDays * DAY_MS).toISOString();
+
     const rule: ChannelAutoReactRule = {
-      id: `arule_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      id: `arule_${nowMs}_${crypto.randomBytes(3).toString('hex')}`,
       channelUrl: resolved.data.inputUrl,
       inviteCode: resolved.data.inviteCode,
       newsletterJid: resolved.data.newsletterJid,
@@ -727,13 +815,17 @@ class ChannelBoostService {
       delayMs: Math.max(800, Math.min(15000, Number(params.delayMs) || 2500)),
       autoFollowOnPost: params.autoFollowOnPost !== false,
       enabled: true,
+      durationDays: safeDurationDays,
+      expiresAt: expiresAtIso,
+      expiredAt: null,
+      expiredReason: null,
       rotateCursor: 0,
       lastTriggeredDateKey: null,
       lastPostServerId: null,
       totalPostsReacted: 0,
       totalReactionsSent: 0,
       createdBy: params.adminEmail,
-      createdAt: new Date().toISOString(),
+      createdAt: createdAtIso,
       lastTriggeredAt: null,
     };
 
@@ -761,7 +853,7 @@ class ChannelBoostService {
     adminStore.addAuditLog(
       params.adminEmail,
       'CHANNEL_AUTO_RULE_CREATED',
-      `Created ${rule.frequency} auto-react rule for "${rule.channelName}" (${rule.newsletterJid}) with ${rule.emojis.join(' ')}.`,
+      `Created ${safeDurationDays}-day ${rule.frequency} auto-react rule for "${rule.channelName}" (${rule.newsletterJid}) — auto-cancels ${expiresAtIso.slice(0, 10)}.`,
       rule.id
     );
 
@@ -772,14 +864,52 @@ class ChannelBoostService {
     ruleId: string,
     adminEmail: string
   ): { success: boolean; rule?: ChannelAutoReactRule; message?: string } {
+    this.expireElapsedAutoRules();
     const rule = this.db.autoRules.find((r) => r.id === ruleId);
     if (!rule) return { success: false, message: 'Auto-react rule not found.' };
+
+    if (!rule.enabled && Date.now() >= Date.parse(rule.expiresAt || '')) {
+      return {
+        success: false,
+        message: 'This channel monitor expired and auto-cancelled after its 1-month window. Click Renew 30d to restart it.',
+      };
+    }
+
     rule.enabled = !rule.enabled;
     this.saveDb();
     adminStore.addAuditLog(
       adminEmail,
       'CHANNEL_AUTO_RULE_TOGGLED',
       `${rule.enabled ? 'Enabled' : 'Paused'} auto-react rule for "${rule.channelName}".`,
+      rule.id
+    );
+    return { success: true, rule };
+  }
+
+  public renewAutoRule(
+    ruleId: string,
+    durationDays: number,
+    adminEmail: string
+  ): { success: boolean; rule?: ChannelAutoReactRule; message?: string } {
+    const rule = this.db.autoRules.find((r) => r.id === ruleId);
+    if (!rule) return { success: false, message: 'Auto-react rule not found.' };
+
+    const safeDays = Math.max(
+      1,
+      Math.min(365, Math.round(Number(durationDays) || DEFAULT_AUTO_RULE_DURATION_DAYS))
+    );
+    const nowMs = Date.now();
+    rule.durationDays = safeDays;
+    rule.expiresAt = new Date(nowMs + safeDays * DAY_MS).toISOString();
+    rule.expiredAt = null;
+    rule.expiredReason = null;
+    rule.enabled = true;
+    this.saveDb();
+
+    adminStore.addAuditLog(
+      adminEmail,
+      'CHANNEL_AUTO_RULE_RENEWED',
+      `Renewed auto-react rule for "${rule.channelName}" for ${safeDays} day(s) until ${rule.expiresAt.slice(0, 10)}.`,
       rule.id
     );
     return { success: true, rule };
@@ -813,6 +943,7 @@ class ChannelBoostService {
   }
 
   public exportAutoRules(): ChannelAutoReactRule[] {
+    this.expireElapsedAutoRules();
     return Array.isArray(this.db.autoRules)
       ? this.db.autoRules.map((r) => ({ ...r }))
       : [];
@@ -825,8 +956,22 @@ class ChannelBoostService {
     for (const rule of rules) {
       if (!rule || typeof rule !== 'object' || !rule.id || !rule.newsletterJid) continue;
       if (existingIds.has(rule.id)) continue;
+      const durationDays =
+        typeof rule.durationDays === 'number' && rule.durationDays > 0
+          ? rule.durationDays
+          : DEFAULT_AUTO_RULE_DURATION_DAYS;
+      const createdMs = Date.parse(rule.createdAt || '') || Date.now();
+      const expiresAt =
+        rule.expiresAt && Number.isFinite(Date.parse(rule.expiresAt))
+          ? rule.expiresAt
+          : new Date(createdMs + durationDays * DAY_MS).toISOString();
+
       this.db.autoRules.push({
         ...rule,
+        durationDays,
+        expiresAt,
+        expiredAt: rule.expiredAt ?? null,
+        expiredReason: rule.expiredReason ?? null,
         emojis: Array.isArray(rule.emojis) ? rule.emojis : ['❤️'],
         selectedSessionIds: Array.isArray(rule.selectedSessionIds) ? rule.selectedSessionIds : [],
       });
@@ -834,6 +979,7 @@ class ChannelBoostService {
       imported++;
     }
     if (imported > 0) {
+      this.expireElapsedAutoRules();
       this.saveDb();
     }
     return imported;
@@ -845,11 +991,17 @@ class ChannelBoostService {
    */
   public handleIncomingChannelPost(newsletterJid: string, serverId: string) {
     if (!newsletterJid || !serverId) return;
+    this.expireElapsedAutoRules();
+
     const dedupKey = `${newsletterJid}:${serverId}`;
     if (this.seenPostSet.has(dedupKey)) return;
 
+    const nowMs = Date.now();
     const matchingRules = this.db.autoRules.filter(
-      (r) => r.enabled && r.newsletterJid === newsletterJid
+      (r) =>
+        r.enabled &&
+        r.newsletterJid === newsletterJid &&
+        Date.parse(r.expiresAt || '') > nowMs
     );
     if (matchingRules.length === 0) return;
 

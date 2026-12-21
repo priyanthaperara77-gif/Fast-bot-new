@@ -64,11 +64,11 @@ export async function resolveViaSaveTube(
     Referer: "https://save-tube.com/",
   };
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 1; attempt++) {
     try {
       const cdnResp = await fetch("https://media.savetube.vip/api/random-cdn", {
         headers,
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(3500),
       });
       if (!cdnResp.ok) continue;
       const cdnJson: any = await cdnResp.json();
@@ -79,7 +79,7 @@ export async function resolveViaSaveTube(
         method: "POST",
         headers,
         body: JSON.stringify({ url: canonicalUrl }),
-        signal: AbortSignal.timeout(9000),
+        signal: AbortSignal.timeout(4500),
       });
       if (!infoResp.ok) continue;
       const infoJson: any = await infoResp.json();
@@ -241,10 +241,16 @@ export async function searchYoutubeVideo(query: string): Promise<{ videoId: stri
 
         if (foundId) {
           let extractedTitle = query;
-          const titleRegex = /"title":\{"runs":\[\{"text":"([^"]+)"\}\]/;
-          const titleMatch = html.match(titleRegex);
-          if (titleMatch && titleMatch[1]) {
-            extractedTitle = titleMatch[1];
+          const videoTitleRegex = new RegExp(`"videoRenderer":\\{"videoId":"${foundId}"[\\s\\S]{0,1200}?"title":\\{"runs":\\[\\{"text":"([^"]+)"\\}\\]`);
+          const videoTitleMatch = html.match(videoTitleRegex);
+          if (videoTitleMatch && videoTitleMatch[1]) {
+            extractedTitle = videoTitleMatch[1];
+          } else {
+            const titleMatches = [...html.matchAll(/"title":\{"runs":\[\{"text":"([^"]+)"\}\]/g)];
+            const candidate = titleMatches.find((m) => m[1] && !/search filters|filters|learn more/i.test(m[1]));
+            if (candidate && candidate[1]) {
+              extractedTitle = candidate[1];
+            }
           }
           return {
             videoId: foundId,
