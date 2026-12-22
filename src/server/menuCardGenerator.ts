@@ -367,6 +367,7 @@ export async function generateWelcomeCardImage(options: {
   phoneNumber?: string;
   logoBuffer?: Buffer | null;
   channelUrl?: string;
+  format?: 'png' | 'gif';
 }): Promise<Buffer> {
   const width = 1000;
   const height = 560;
@@ -470,7 +471,7 @@ export async function generateWelcomeCardImage(options: {
       <g transform="translate(60, 356)">
         <rect width="260" height="96" rx="20" fill="url(#cardGrad)" stroke="#7e22ce" stroke-width="1.8" />
         <text x="130" y="34" text-anchor="middle" font-size="20">👤</text>
-        <text x="130" y="56" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="600" font-size="11" fill="#a78bfa" letter-spacing="1">CONNECTED USER</text>
+        <text x="130" y="56" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="600" font-size="11" fill="#a78bfa" letter-spacing="1">BOT OWNER</text>
         <text x="130" y="78" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="800" font-size="14" fill="#ffffff">${safeUserName}</text>
       </g>
 
@@ -498,10 +499,21 @@ export async function generateWelcomeCardImage(options: {
       </g>
 
       <!-- Bottom Footer -->
-      <text x="500" y="538" text-anchor="middle" font-family="'Courier New', Courier, monospace, sans-serif" font-weight="700" font-size="11" fill="#94a3b8" letter-spacing="2">⚡ POWERED BY YASHI HALLS MULTI-DEVICE 24/7 CLOUD ENGINE ⚡</text>
+      <text x="500" y="538" text-anchor="middle" font-family="'Courier New', Courier, monospace, sans-serif" font-weight="700" font-size="11" fill="#94a3b8" letter-spacing="2">⚡ POWERED BY ${safeBotName} • 24/7 CLOUD ENGINE ⚡</text>
     </svg>
     `;
   };
+
+  if (options.format !== 'gif') {
+    let baseImage = await sharp(Buffer.from(renderWelcomeSvg(1))).png().toBuffer();
+    if (preparedLogo) {
+      baseImage = await sharp(baseImage)
+        .composite([{ input: preparedLogo, top: 80, left: 435 }])
+        .png({ quality: 95 })
+        .toBuffer();
+    }
+    return baseImage;
+  }
 
   try {
     const rawFrames: Buffer[] = [];

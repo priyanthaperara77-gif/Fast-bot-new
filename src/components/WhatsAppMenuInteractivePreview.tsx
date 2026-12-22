@@ -33,11 +33,9 @@ export const WhatsAppMenuInteractivePreview: React.FC = () => {
   const [copiedPing, setCopiedPing] = useState(false);
 
   const botName = serverBotState?.config?.botName || "YASHI HALLS MINI";
-  const ownerName = serverBotState?.pairedNumber
-    ? `+${serverBotState.pairedNumber}`
-    : (serverBotState?.config?.ownerName && serverBotState.config.ownerName !== 'Akash Kavindu'
-        ? serverBotState.config.ownerName
-        : 'Bot User');
+  const ownerName =
+    serverBotState?.config?.ownerName?.trim() ||
+    botName;
   const prefix = serverBotState?.config?.prefix || ".";
   const isOnline = serverBotState?.isOnline ?? false;
   const uptimeMinutes = Math.floor((serverBotState?.uptimeSeconds || 0) / 60);
@@ -101,7 +99,9 @@ export const WhatsAppMenuInteractivePreview: React.FC = () => {
       subtitle: "Gemini • Translate • Write • ...",
       icon: Brain,
       commands: [
-        { name: "AI / GEMINI", desc: "GEMINI 2.5 FLASH ULTRA ASSISTANT", capsule: `${prefix}ai <prompt>` },
+        { name: "AI / GEMINI", desc: "GEMINI AI ULTRA ASSISTANT", capsule: `${prefix}ai <prompt>` },
+        { name: "GIRL VOICE", desc: "TEXT TO GIRL VOICE NOTE", capsule: `${prefix}saygirl <text>` },
+        { name: "BOY VOICE", desc: "TEXT TO BOY VOICE NOTE", capsule: `${prefix}sayboy <text>` },
         { name: "TRANSLATE", desc: "SINHALA & MULTILINGUAL AI", capsule: `${prefix}translate <lang> <text>` },
         { name: "SUMMARIZE", desc: "DOCUMENT & ARTICLE SUMMARIZER", capsule: `${prefix}summarize <text>` },
         { name: "WRITE", desc: "ESSAYS, EMAILS & SCRIPTS", capsule: `${prefix}write <prompt>` },
@@ -251,7 +251,10 @@ export const WhatsAppMenuInteractivePreview: React.FC = () => {
           TAB 1: UNIFIED 2-COLUMN CYBERPUNK MENU (Photo 2 Replica)
           ======================================================== */}
       {activeTab === 'menu' && (
-        <div className="w-full rounded-3xl overflow-hidden border-2 border-purple-500/50 shadow-[0_0_40px_rgba(168,85,247,0.3)] bg-[#090214] space-y-0">
+        <div
+          data-preserve-dark="true"
+          className="w-full rounded-3xl overflow-hidden border-2 border-purple-500/50 shadow-[0_0_40px_rgba(168,85,247,0.3)] bg-[#090214] space-y-0"
+        >
           
           {/* 1. Header Banner: Girl + Robot + Logo without cut-off buttons */}
           <div className="relative w-full overflow-hidden bg-black">
@@ -292,7 +295,7 @@ export const WhatsAppMenuInteractivePreview: React.FC = () => {
               <span>MINI BOT</span>
               <span>👑</span>
               <span className="text-purple-400/60">•</span>
-              <span>YASHI HALLS MINI • WA ASSISTANT</span>
+              <span>{botName.toUpperCase()} • WA ASSISTANT</span>
             </div>
             <h2 className="text-lg sm:text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-purple-100 via-pink-200 to-purple-300 tracking-tight">
               ✨✨ ALL COMMANDS MENU ✨✨
@@ -544,7 +547,7 @@ export const WhatsAppMenuInteractivePreview: React.FC = () => {
 
             {/* 8. Sub-Footer Bar */}
             <div className="text-center py-2 border-t border-purple-900/30 text-[9.5px] font-mono text-purple-300/70">
-              ⚡ YASHI HALLS MINI • [MINI PLAN] • POWERED BY YASHI HALLS ⚡
+              ⚡ {botName.toUpperCase()} • POWERED BY {ownerName.toUpperCase()} ⚡
             </div>
           </div>
         </div>
@@ -554,7 +557,10 @@ export const WhatsAppMenuInteractivePreview: React.FC = () => {
           TAB 2: WHATSAPP NATIVE VIEW (Screenshot 1 Exact Chat View)
           ======================================================== */}
       {activeTab === 'whatsapp' && (
-        <div className="p-4 sm:p-5 rounded-3xl bg-[#0b141a] border border-[#202c33] shadow-2xl space-y-3.5">
+        <div
+          data-preserve-dark="true"
+          className="p-4 sm:p-5 rounded-3xl bg-[#0b141a] border border-[#202c33] shadow-2xl space-y-3.5"
+        >
           <div className="flex items-center justify-between pb-2 border-b border-[#202c33]">
             <div className="flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-emerald-400" />
@@ -706,7 +712,10 @@ export const WhatsAppMenuInteractivePreview: React.FC = () => {
           TAB 3: FULL POSTER ARTWORK VIEW (Complete 1024x1536 Art)
           ======================================================== */}
       {activeTab === 'poster' && (
-        <div className="p-4 rounded-3xl bg-[#090214] border-2 border-purple-500/40 shadow-2xl space-y-3 text-center">
+        <div
+          data-preserve-dark="true"
+          className="p-4 rounded-3xl bg-[#090214] border-2 border-purple-500/40 shadow-2xl space-y-3 text-center"
+        >
           <div className="flex items-center justify-between pb-2 border-b border-purple-900/40">
             <div className="text-left">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">

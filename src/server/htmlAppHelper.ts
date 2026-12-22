@@ -1057,6 +1057,8 @@ export const DOWNLOADS_CATALOG: CommandCardItem[] = [
  */
 export const AI_CATALOG: CommandCardItem[] = [
   { name: '🤖 GEMINI PRO', desc: 'Google Gemini 2.5 Flash / Pro AI', capsule: '.ai' },
+  { name: '👩 GIRL VOICE AI', desc: 'Convert any text to Girl Voice Note', capsule: '.saygirl' },
+  { name: '👨 BOY VOICE AI', desc: 'Convert any text to Boy Voice Note', capsule: '.sayboy' },
   { name: '💬 SMART CHAT', desc: 'Multi-turn conversational smart AI', capsule: '.gemini' },
   { name: '❓ ASK QUESTION', desc: 'Instant factual answers & logic', capsule: '.ask' },
   { name: '💻 CODE WRITER', desc: 'Full-stack code generator & bug fixer', capsule: '.code' },
@@ -4585,6 +4587,8 @@ title: "🤖 AI TOOLS MENU",
 commands: [
 ".ai",
 ".gemini",
+".saygirl",
+".sayboy",
 ".imagine",
 ".translate",
 ".write",

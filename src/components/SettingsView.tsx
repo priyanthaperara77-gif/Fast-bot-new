@@ -291,8 +291,10 @@ export const SettingsView: React.FC = () => {
     soundFX.playClick();
     setIsSavingIdentity(true);
     try {
+      const cleanBotName = botName.trim() || 'YASHI HALLS';
       await updateBotConfig({
-        botName: botName.trim() || 'YASHI HALLS',
+        botName: cleanBotName,
+        ownerName: cleanBotName,
         botLogoUrl: botLogoUrl.trim() || APP_CONFIG.logoUrl,
         ownerNumber: ownerNumber.trim(),
         prefix: prefix.trim() || '.',
@@ -803,6 +805,11 @@ export const SettingsView: React.FC = () => {
                         placeholder="YASHI HALLS"
                         className={`w-full ${pt.inputBg} border border-white/12 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 focus:outline-none ${pt.accentFocusBorder}`}
                       />
+                      <p className="text-[11px] text-neutral-400">
+                        {lang === 'si'
+                          ? 'බොට්ගේ නම වෙනස් කළ විට Bot Owner නමද ස්වයංක්‍රීයව එයටම සමමුහුර්ත වේ.'
+                          : 'Changing Bot Name automatically updates Bot Owner Name to match.'}
+                      </p>
                     </div>
 
                     <div className="space-y-1.5">

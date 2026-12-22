@@ -249,6 +249,13 @@ export const PairingView: React.FC = () => {
             </div>
 
             <div className="flex items-center justify-between">
+              <span className="text-slate-400 font-medium">Bot Owner Name:</span>
+              <span className="font-bold text-slate-200 font-mono text-xs">
+                {serverBotState?.config?.ownerName || serverBotState?.config?.botName || "YASHI HALLS"}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between">
               <span className="text-slate-400 font-medium">Command Prefix:</span>
               <span className="font-mono font-bold text-emerald-400 px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30">
                 {serverBotState?.config?.prefix || "."}

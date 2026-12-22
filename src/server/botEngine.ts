@@ -115,7 +115,7 @@ import {
   sendSoundSticker,
 } from "./soundStickerHelper";
 ensureSoundStickerProtoPatched();
-var __defProp=Object.defineProperty;var __name=(target,value)=>__defProp(target,"name",{value,configurable:true});import makeWASocket,{DisconnectReason,useMultiFileAuthState,fetchLatestBaileysVersion,Browsers,makeCacheableSignalKeyStore,downloadMediaMessage,proto,generateWAMessageFromContent,getDevice,Button,ButtonV2,ButtonV3,Carousel,Poll,AIRich,NativeFlow,parseInteractiveReply}from"@kaels/casileys";import pino from"pino";import QRCode from"qrcode";import fs from"fs";import path from"path";import{askGemini,analyzeAudioWithGemini,transcribeAudioWithGemini,translateAudioWithGemini,analyzeVideoWithGemini,generateCVWithGemini,chatAsYashiHallsAI,ChatMemoryItem}from"./geminiService";import{resolveSongAudio,searchYoutubeVideo,previewSongInfo}from"./audioService";import{resolveSearchImage}from"./imageService";import{adminStore}from"./adminStore";import{getWhatsAppVoiceBuffer}from"./voiceService";import{normalizeWhatsAppNumber}from"../utils/phone";import{resolveMediaFire}from"./mediafireService";import{resolveVideo,extractMediaQualityFlag,previewMediaForCard}from"./videoService";import{searchMovies,formatMovieCard,searchFilmSets,formatFilmSetCard,extractMovieQualityFlag,downloadMovieFileWithFallback,searchAndDownloadSubtitle,fetchPosterAsDataUri,formatBytesSize,cleanupStaleMovieTempFiles}from"./movieService";const BRAND_LOGO_URL="https://i.ibb.co/n2fYpDV/file-000000007c3c8210ae1b96d28b22c655.png";const WHATSAPP_CHANNEL_URL="https://whatsapp.com/channel/0029Vb927N4GJP8MS1yurM2Z";const OWNER_HOTLINE="0740712934";
+var __defProp=Object.defineProperty;var __name=(target,value)=>__defProp(target,"name",{value,configurable:true});import makeWASocket,{DisconnectReason,useMultiFileAuthState,fetchLatestBaileysVersion,Browsers,makeCacheableSignalKeyStore,downloadMediaMessage,proto,generateWAMessageFromContent,getDevice,Button,ButtonV2,ButtonV3,Carousel,Poll,AIRich,NativeFlow,parseInteractiveReply}from"@kaels/casileys";import pino from"pino";import QRCode from"qrcode";import fs from"fs";import path from"path";import{askGemini,analyzeAudioWithGemini,transcribeAudioWithGemini,translateAudioWithGemini,analyzeVideoWithGemini,generateCVWithGemini,chatAsYashiHallsAI,generateSpeechWithGemini,ChatMemoryItem}from"./geminiService";import{resolveSongAudio,searchYoutubeVideo,previewSongInfo}from"./audioService";import{resolveSearchImage}from"./imageService";import{adminStore}from"./adminStore";import{getWhatsAppVoiceBuffer}from"./voiceService";import{normalizeWhatsAppNumber}from"../utils/phone";import{resolveMediaFire}from"./mediafireService";import{resolveVideo,extractMediaQualityFlag,previewMediaForCard}from"./videoService";import{searchMovies,formatMovieCard,searchFilmSets,formatFilmSetCard,extractMovieQualityFlag,downloadMovieFileWithFallback,searchAndDownloadSubtitle,fetchPosterAsDataUri,formatBytesSize,cleanupStaleMovieTempFiles}from"./movieService";const BRAND_LOGO_URL="https://i.ibb.co/n2fYpDV/file-000000007c3c8210ae1b96d28b22c655.png";const WHATSAPP_CHANNEL_URL="https://whatsapp.com/channel/0029Vb927N4GJP8MS1yurM2Z";const OWNER_HOTLINE="0740712934";
 
 export type EnginePlanId = "mini" | "pro" | "business";
 let subscriptionTierResolver: ((tenantId: string) => EnginePlanId | null) | null = null;
@@ -251,6 +251,7 @@ class BotEngine {
       recentCalls: [],
       config: {
         botName: "YASHI HALLS",
+        ownerName: "YASHI HALLS",
         botLogoUrl: "https://i.ibb.co/n2fYpDV/file-000000007c3c8210ae1b96d28b22c655.png",
         publicUrl: process.env.PUBLIC_URL || process.env.APP_URL || "https://ais-dev-vhkftr4fj3xxbw6rcgsnxt-498406269163.asia-southeast1.run.app",
         prefix: ".",
@@ -391,6 +392,7 @@ class BotEngine {
         this.state.config = {
           ...this.state.config,
           ...parsed,
+          ownerName: parsed.ownerName || parsed.botName || this.state.config.ownerName || "YASHI HALLS",
           plan: restoredPlan,
           menuStyle: parsed.menuStyle === "button" || parsed.menuStyle === "text" || parsed.menuStyle === "ui" ? parsed.menuStyle : "ui",
           downloadTextEnabled: parsed.downloadTextEnabled !== false,
@@ -550,8 +552,19 @@ class BotEngine {
   }
   setPlan(plan, persist = true) {
     this.state.config.plan = plan;
+    const genericDefaults = new Set([
+      "",
+      "YASHI HALLS",
+      "YASHI HALLS MINI",
+      "YASHI HALLS PRO",
+      "YASHI HALLS BUSINESS",
+      "YASHI AUTO-REPLY",
+    ]);
+    const currentBotName = String(this.state.config.botName || "").trim();
+    const hasCustomBotName = currentBotName.length > 0 && !genericDefaults.has(currentBotName.toUpperCase());
+
     if (plan === "business") {
-      this.state.config.botName = "YASHI HALLS BUSINESS";
+      if (!hasCustomBotName) this.state.config.botName = "YASHI HALLS BUSINESS";
       this.state.quotas.mediaQuotaMax = 999999;
       this.state.quotas.aiQuotaMax = 999999;
       this.state.quotas.maxBotSlots = 25;
@@ -559,7 +572,7 @@ class BotEngine {
       this.state.config.antiSpam = true;
       this.addLog("INFO", "👑 Tier upgraded to YASHI HALLS BUSINESS! 25 Bot Slots, Unlimited Media & AI, and VIP Enterprise SLA activated.");
     } else if (plan === "pro") {
-      this.state.config.botName = "YASHI HALLS PRO";
+      if (!hasCustomBotName) this.state.config.botName = "YASHI HALLS PRO";
       this.state.quotas.mediaQuotaMax = 1000;
       this.state.quotas.aiQuotaMax = 5000;
       this.state.quotas.maxBotSlots = 5;
@@ -567,7 +580,7 @@ class BotEngine {
       this.state.config.antiSpam = true;
       this.addLog("INFO", "💎 Tier upgraded to YASHI HALLS PRO! All advanced features, multi-slots & PRO quotas unlocked.");
     } else {
-      this.state.config.botName = "YASHI HALLS MINI";
+      if (!hasCustomBotName) this.state.config.botName = "YASHI HALLS MINI";
       this.state.quotas.mediaQuotaMax = 50;
       this.state.quotas.aiQuotaMax = 100;
       this.state.quotas.maxBotSlots = 1;
@@ -576,6 +589,9 @@ class BotEngine {
     }
     if (this.userId && this.userId.endsWith("__autoreply")) {
       this.state.config.botName = "YASHI AUTO-REPLY";
+    }
+    if (!this.state.config.ownerName || genericDefaults.has(String(this.state.config.ownerName).trim().toUpperCase())) {
+      this.state.config.ownerName = this.state.config.botName;
     }
     if (persist) {
       this.saveConfigToFile();
@@ -663,7 +679,7 @@ class BotEngine {
     }
   }
   updateConfig(newConfig: any) {
-    const customBotName = newConfig.botName;
+    const rawCustomBotName = typeof newConfig?.botName === "string" ? newConfig.botName.trim().slice(0, 64) : "";
     const authPlan = this.resolveAuthoritativePlan();
     const rank: Record<EnginePlanId, number> = { mini: 0, pro: 1, business: 2 };
     if (newConfig.plan) {
@@ -690,7 +706,7 @@ class BotEngine {
       ...restConfig,
       menuStyle: safeMenuStyle,
       downloadTextEnabled: safeDownloadText,
-      ...(customBotName ? { botName: customBotName } : {}),
+      ...(rawCustomBotName ? { botName: rawCustomBotName, ownerName: rawCustomBotName } : {}),
       ...(newConfig.businessBotToken !== undefined ? { businessBotToken: newConfig.businessBotToken } : {})
     };
     if (this.state.config.plan === "mini") {
@@ -698,7 +714,10 @@ class BotEngine {
     }
     this.saveConfigToFile();
     invalidateMasterMenuCache();
-    this.addLog("INFO", `Configuration updated: Plan=${this.state.config.plan.toUpperCase()}, MenuStyle=${this.state.config.menuStyle.toUpperCase()}, BotName="${this.state.config.botName}", Prefix="${this.state.config.prefix}"`);
+    if (rawCustomBotName && this.sock && this.state.isOnline && typeof this.sock.updateProfileName === "function") {
+      void this.sock.updateProfileName(rawCustomBotName).catch(() => {});
+    }
+    this.addLog("INFO", `Configuration updated: Plan=${this.state.config.plan.toUpperCase()}, MenuStyle=${this.state.config.menuStyle.toUpperCase()}, BotName="${this.state.config.botName}", OwnerName="${this.state.config.ownerName}", Prefix="${this.state.config.prefix}"`);
     return this.state.config;
   }
   resetQuotas() {
@@ -815,10 +834,8 @@ class BotEngine {
       const { state: authState, saveCreds } = await useMultiFileAuthState(this.sessionDir);
       await saveCreds();
 
-      // If registered credentials already exist and this wasn't explicitly a new pair request, mark as reconnect
-      if (authState?.creds?.registered && !requestedPhone) {
-        this.isFreshPairing = false;
-      } else if (!authState?.creds?.registered) {
+      // Preserve active fresh-pairing intent across 515 stream restarts so welcome card always fires on connect
+      if (!authState?.creds?.registered) {
         this.isFreshPairing = true;
       }
 
@@ -976,6 +993,7 @@ class BotEngine {
             }
           } else {
             // QR Code pairing mode
+            this.isFreshPairing = true;
             this.isQrReady = true;
             this.state.connectionStatus = "qr_ready";
             this.state.pairingCode = null;
@@ -1040,6 +1058,7 @@ class BotEngine {
             this.activePairingPhone = null;
             this.isQrReady = false;
             adminStore.deleteSessionBackup(this.userId);
+            adminStore.clearSessionWelcomed(this.userId);
             this.clearSessionFiles();
             return;
           }
@@ -1142,112 +1161,81 @@ class BotEngine {
             const sessionWelcomeKey = `${this.userId}_${phoneNum}`;
             const alreadyWelcomed = adminStore.isSessionWelcomed(sessionWelcomeKey);
 
-            // ONLY send welcome card upon a fresh, brand-new pairing. NEVER on reconnects or __autoreply!
+            // Send branded Connected Welcome Message once on fresh pairing or first session activation
             const isAutoReplyTenant = Boolean(this.userId && this.userId.endsWith("__autoreply"));
-            const shouldSendWelcomeCard = Boolean(this.isFreshPairing) && !alreadyWelcomed && !isAutoReplyTenant;
+            const shouldSendWelcomeCard = (Boolean(this.isFreshPairing) || !alreadyWelcomed) && !isAutoReplyTenant;
             this.isFreshPairing = false;
 
             if (targetJid && this.sock && shouldSendWelcomeCard) {
               adminStore.markSessionWelcomed(sessionWelcomeKey);
               this.lastWelcomeSentTimestamp = now;
               const p = this.state.config.prefix || ".";
-              const connectedOwner = this.getConnectedUserName();
-              const welcomeCaption = `*👑 YASHI HALLS BOT CONNECTED 👑*
+              const activeBotName = this.state.config.botName || "YASHI HALLS MINI";
+              const syncedOwnerName = this.state.config.ownerName || activeBotName;
+              const planLabel = `${(this.state.config.plan || "mini").toUpperCase()} PLAN`;
+              const welcomeCaption = `*✨👑 ${activeBotName.toUpperCase()} CONNECTED! 👑✨*
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-🤖 *Bot Name:* ${this.state.config.botName || 'YASHI HALLS MINI'}
-👑 *Connected User:* ${connectedOwner}
+🎉 *ආයුබෝවන්! ඔබගේ WhatsApp Bot සාර්ථකව සම්බන්ධ විය!*
+_(Your WhatsApp Bot is now connected & live 24/7!)_
+
+🤖 *Bot Name:* ${activeBotName}
+👑 *Bot Owner:* ${syncedOwnerName}
+💎 *Plan:* ${planLabel}
 🟢 *Status:* ONLINE & ACTIVE 24/7 ✅
 🔣 *Prefix:* [ ${p} ]
 📱 *Number:* +${phoneNum}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-🎉 *ඔබගේ WhatsApp Bot සාර්ථකව සම්බන්ධ විය (Connected)!*
-
 📌 *ප්‍රධාන විධාන (Quick Commands):*
-• *${p}menu* - ප්‍රධාන විධාන ලැයිස්තුව (Main Menu)
-• *${p}ping* - වේගය පරීක්ෂාව (Speed Test)
-• *${p}alive* - 24/7 සක්‍රිය තත්ත්වය (System Health)
-• *${p}song <නම>* - ඕනෑම සින්දුවක් MP3 (Fast Download)
-• *${p}video <නම>* - ඕනෑම වීඩියෝවක් HD MP4
+• *${p}menu* — ප්‍රධාන විධාන ලැයිස්තුව (Main Menu)
+• *${p}ping* — වේගය පරීක්ෂාව (Speed Test)
+• *${p}alive* — 24/7 සක්‍රිය තත්ත්වය (System Health)
+• *${p}owner* — Bot Owner තොරතුරු
+• *${p}song <නම>* — ඕනෑම සින්දුවක් MP3
+• *${p}ai <ප්‍රශ්නය>* — AI Smart Assistant
 
 📢 *Official Channel:* ${WHATSAPP_CHANNEL_URL}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-> ⚡ *ＰＯＷＥＲＥＤ  ＢＹ   ＹＡＳＨＩ   ＨＡＬＬＳ*`.trim();
+> ⚡ *POWERED BY ${activeBotName.toUpperCase()}*`.trim();
 
               let welcomeImgBuffer: Buffer | null = null;
               try {
                 const logoBuf = await this.getLogoBuffer();
                 welcomeImgBuffer = await generateWelcomeCardImage({
-                  botName: this.state.config.botName || 'YASHI HALLS MINI',
-                  userName: connectedOwner,
+                  botName: activeBotName,
+                  userName: syncedOwnerName,
                   phoneNumber: phoneNum,
                   logoBuffer: logoBuf,
-                  channelUrl: WHATSAPP_CHANNEL_URL
+                  channelUrl: WHATSAPP_CHANNEL_URL,
+                  format: "png",
                 });
               } catch (welcomeCardErr: any) {
                 this.addLog("WARN", `Could not generate welcome card image: ${welcomeCardErr?.message || welcomeCardErr}`);
               }
 
-              const ownerRaw = (this.state.config.ownerNumber || "94740712934").replace(/\D/g, "");
-              const ownerJid = ownerRaw && ownerRaw.length >= 8 ? `${ownerRaw}@s.whatsapp.net` : null;
               const targetJids = new Set<string>();
               if (targetJid) targetJids.add(targetJid);
-              if (ownerJid) targetJids.add(ownerJid);
               if (this.requestedFromJid) targetJids.add(this.requestedFromJid);
 
-              // Generate interactive in-chat HTML welcome card
-              let welcomeMarkup = "";
-              try {
-                welcomeMarkup = generateConnectedWelcomeHtmlApp({
-                  botName: this.state.config.botName || 'YASHI HALLS MINI',
-                  userName: connectedOwner,
-                  phoneNumber: phoneNum,
-                  prefix: p,
-                  plan: `${this.state.config.plan?.toUpperCase() || 'MINI'} PLAN`,
-                  channelUrl: WHATSAPP_CHANNEL_URL,
-                  height: 620,
-                });
-              } catch (htmlGenErr: any) {
-                this.addLog("WARN", `Could not generate welcome HTML card: ${htmlGenErr?.message || htmlGenErr}`);
-              }
-
               for (const destJid of targetJids) {
-                let htmlDelivered = false;
-
-                // 1. Attempt to deliver Zaileys In-Chat Interactive Card
-                if (welcomeMarkup) {
-                  try {
-                    const result = await sendHtmlApp(this.sock, destJid, welcomeMarkup, {
-                      title: `🎉 BOT CONNECTED • ${this.state.config.botName || 'YASHI HALLS MINI'} 🎉`,
-                      height: 620,
-                      bypassDownload: true,
-                    });
-                    if (result.success) {
-                      htmlDelivered = true;
-                      this.addLog("SUCCESS", `🎉 [WELCOME CARD] In-Chat Connected Welcome Card delivered to ${destJid.split("@")[0]}`);
-                    } else {
-                      this.addLog("WARN", `⚠️ [WELCOME CARD] Card dispatch for ${destJid.split("@")[0]}: ${result.error || 'Failed'}`);
-                    }
-                  } catch (cardErr: any) {
-                    this.addLog("WARN", `⚠️ [WELCOME CARD] Card error for ${destJid.split("@")[0]}: ${cardErr?.message || cardErr}`);
+                try {
+                  if (welcomeImgBuffer) {
+                    await this.sock.sendMessage(destJid, { image: welcomeImgBuffer, caption: welcomeCaption });
+                  } else {
+                    await this.sock.sendMessage(destJid, { text: welcomeCaption });
                   }
-                }
-
-                // 2. If In-Chat card was NOT delivered, send fallback text/image message
-                if (!htmlDelivered) {
+                  this.addLog("INFO", `🎉 [WELCOME] Connected welcome message delivered to +${destJid.split("@")[0]}`);
+                } catch (e: any) {
+                  this.addLog("WARN", `Could not send welcome image message to ${destJid}, trying text fallback: ${e?.message}`);
                   try {
-                    if (welcomeImgBuffer) {
-                      await this.sock.sendMessage(destJid, { image: welcomeImgBuffer, caption: welcomeCaption });
-                    } else {
-                      await this.sock.sendMessage(destJid, { text: welcomeCaption });
-                    }
-                    this.addLog("INFO", `📤 Sent welcome text message fallback to ${destJid.split("@")[0]}`);
-                  } catch (e: any) {
-                    this.addLog("WARN", `Could not send welcome fallback to ${destJid}: ${e?.message}`);
+                    await this.sock.sendMessage(destJid, { text: welcomeCaption });
+                    this.addLog("INFO", `📤 Sent welcome text message to +${destJid.split("@")[0]}`);
+                  } catch (e2: any) {
+                    this.addLog("WARN", `Could not send welcome message to ${destJid}: ${e2?.message}`);
                   }
                 }
               }
             } else {
-              this.addLog("INFO", `ℹ️ [SESSION RESUMED] Bot reconnected for +${phoneNum}. Skipping duplicate welcome card (already sent on initial pairing).`);
+              this.addLog("INFO", `ℹ️ [SESSION RESUMED] Bot reconnected for +${phoneNum}.`);
             }
           } catch (err: any) {
             this.addLog("WARN", `Could not send welcome message to owner: ${err?.message}`);
@@ -1617,6 +1605,7 @@ class BotEngine {
     await this.stop(false);
     this.activePairingPhone = cleanPhone;
     adminStore.deleteSessionBackup(this.userId);
+    adminStore.clearSessionWelcomed(this.userId);
     this.clearSessionFiles();
     this.state.pairedNumber = null;
     this.state.qrCodeDataUrl = null;
@@ -1723,7 +1712,9 @@ class BotEngine {
     }
     await this.stop(false);
     this.activePairingPhone = null;
+    this.isFreshPairing = true;
     adminStore.deleteSessionBackup(this.userId);
+    adminStore.clearSessionWelcomed(this.userId);
     this.clearSessionFiles();
     this.state.pairedNumber = null;
     this.state.pairingCode = null;
@@ -1806,6 +1797,7 @@ class BotEngine {
     }
 
     await this.stop(false);
+    adminStore.clearSessionWelcomed(this.userId);
     this.clearSessionFiles();
     this.state.pairedNumber = null;
     this.state.qrCodeDataUrl = null;
@@ -1902,6 +1894,7 @@ class BotEngine {
   async clearSession() {
     await this.stop();
     adminStore.deleteSessionBackup(this.userId);
+    adminStore.clearSessionWelcomed(this.userId);
     this.clearSessionFiles();
     this.state.pairedNumber = null;
     this.state.qrCodeDataUrl = null;
@@ -4497,6 +4490,27 @@ class BotEngine {
         case "vtext":
           await this.cmdTranscribe(jid, msg);
           break;
+        case "saygirl":
+        case "voicegirl":
+        case "girlvoice":
+        case "girltts":
+        case "vg":
+          await this.cmdVoiceGen(jid, msg, args, "girl");
+          break;
+        case "sayboy":
+        case "voiceboy":
+        case "boyvoice":
+        case "boytts":
+        case "vb":
+          await this.cmdVoiceGen(jid, msg, args, "boy");
+          break;
+        case "say":
+        case "tts":
+        case "voicegen":
+        case "speak":
+        case "aivoice":
+          await this.cmdVoiceGen(jid, msg, args);
+          break;
         case "slot":
         case "slots":
           await this.cmdSlotGame(jid, msg);
@@ -4900,7 +4914,8 @@ case"runtime":{await this.reply(jid,msg,`╭━━━『 RUNTIME 』━━━╮
 case"info":
 case"botinfo":{
   const infoBotName=(this.state.config.botName||"YASHI HALLS").toUpperCase();
-  const infoText=`╭━━━『 ${infoBotName} INFO 』━━━╮\n│\n│ ◈ Bot: ${this.state.config.botName||"YASHI HALLS"}\n│ ◈ Version: 7.2.0 (MINI BOT)\n│ ◈ Owner: ${this.state.config.ownerNumber||OWNER_HOTLINE}\n│ ◈ Prefix: ${prefix}\n│ ◈ Mode: ${(this.state.config.mode||"public").toUpperCase()}\n│ ◈ Plan: ${this.state.config.plan.toUpperCase()}\n│ ◈ Device: +${this.state.pairedNumber||"Active"}\n│ ◈ Uptime: ${this.formatUptime()}\n│ ◈ Engine: Baileys Multi-Device\n│\n╰━━━━━━━━━━━━━━━━━━╯\n© ${infoBotName} • MINI BOT`;
+  const infoOwnerName=this.state.config.ownerName||this.state.config.botName||"YASHI HALLS";
+  const infoText=`╭━━━『 ${infoBotName} INFO 』━━━╮\n│\n│ ◈ Bot: ${this.state.config.botName||"YASHI HALLS"}\n│ ◈ Owner: ${infoOwnerName} (+${this.state.config.ownerNumber||OWNER_HOTLINE})\n│ ◈ Version: 7.2.0 (MINI BOT)\n│ ◈ Prefix: ${prefix}\n│ ◈ Mode: ${(this.state.config.mode||"public").toUpperCase()}\n│ ◈ Plan: ${this.state.config.plan.toUpperCase()}\n│ ◈ Device: +${this.state.pairedNumber||"Active"}\n│ ◈ Uptime: ${this.formatUptime()}\n│ ◈ Engine: Baileys Multi-Device\n│\n╰━━━━━━━━━━━━━━━━━━╯\n© ${infoBotName} • MINI BOT`;
   if(this.isButtonMenuMode(msg,jid)&&this.sock){
     try{await sendButtons(this.sock,jid,{title:`ℹ️ ${infoBotName} • BOT INFO`,text:infoText,footer:`© ${infoBotName} • MINI BOT`,buttons:[{buttonId:`${prefix}menu`,buttonText:{displayText:"📋 Open Menu"}},{buttonId:`${prefix}ping`,buttonText:{displayText:"⚡ Check Speed"}},{buttonId:`${prefix}owner`,buttonText:{displayText:"👑 Owner"}}]},{quoted:msg});break}catch{}
   }
@@ -6671,15 +6686,18 @@ ${movie.hasSinhalaSub ? "📝 *Sinhala Subtitles Included*" : ""}
   }
 
   getConnectedUserName(): string {
+    if (this.state.config.ownerName && String(this.state.config.ownerName).trim()) {
+      return String(this.state.config.ownerName).trim();
+    }
+    if (this.state.config.botName && String(this.state.config.botName).trim()) {
+      return String(this.state.config.botName).trim();
+    }
     const rawName = this.sock?.user?.name || (this.sock?.user as any)?.notify;
-    if (rawName && String(rawName).trim() && !['Akash Kavindu', 'YASHI HALLS'].includes(String(rawName).trim())) {
+    if (rawName && String(rawName).trim()) {
       return String(rawName).trim();
     }
     if (this.state.pairedNumber && this.state.pairedNumber !== "Unknown") {
       return `+${this.state.pairedNumber}`;
-    }
-    if (this.state.config.ownerName && !['Akash Kavindu'].includes(this.state.config.ownerName)) {
-      return this.state.config.ownerName;
     }
     return "User";
   }
@@ -7433,8 +7451,9 @@ ${commandLines}
     const platformLabel = process.platform === "linux" ? "Linux" : process.platform;
 
     const buildMasterMenuText = (includeTextCategories: boolean) => {
+      const menuOwnerDisplay = this.state.config.ownerName || this.state.config.botName || "YASHI HALLS";
       const baseText = `┌───〔 ${cleanBotTitle} 〕───➤
-│❍ 👑 *Owner* : Yashi
+│❍ 👑 *Owner* : ${menuOwnerDisplay}
 │❍ ⚙️ *Mode* : ${botModeUpper}
 │❍ 🔣 *Prefix* : ${p}
 │❍ 📚 *Commands* : 148
@@ -8015,15 +8034,17 @@ ${commandLines}
 ║  Artificial Intelligence ║
 ╚══════════════════════════╝
 
-┌─── 🧠 *COMMANDS (08)* ───┐
+┌─── 🧠 *COMMANDS (10)* ───┐
 │ 01. \`${p}ai <question>\`
 │ 02. \`${p}gemini <prompt>\`
-│ 03. \`${p}imagine <prompt>\`
-│ 04. \`${p}translate <text>\`
-│ 05. \`${p}write <topic>\`
-│ 06. \`${p}code <prompt>\`
-│ 07. \`${p}ocr <reply image>\`
-│ 08. \`${p}transcribe <audio>\`
+│ 03. \`${p}saygirl <text>\` (Girl Voice)
+│ 04. \`${p}sayboy <text>\` (Boy Voice)
+│ 05. \`${p}imagine <prompt>\`
+│ 06. \`${p}translate <text>\`
+│ 07. \`${p}write <topic>\`
+│ 08. \`${p}code <prompt>\`
+│ 09. \`${p}ocr <reply image>\`
+│ 10. \`${p}transcribe <audio>\`
 └──────────────────────────┘
 
 💡 _ඕනෑම Command එකක් Copy කර Send කරන්න._
@@ -8263,6 +8284,7 @@ ${commandLines}
 
 ╭─── 2️⃣ 🤖 *AI TOOLS* ────
 │ • \`${p}ai\` • \`${p}gemini\`
+│ • \`${p}saygirl\` • \`${p}sayboy\`
 │ • \`${p}imagine\` • \`${p}translate\`
 │ • \`${p}write\` • \`${p}code\`
 │ • \`${p}ocr\` • \`${p}transcribe\`
@@ -8804,15 +8826,15 @@ _POWERED BY YASHI HALLS 24/7 CLOUD ENGINE_ ⚡`.trim();
       }
       await this.reply(jid, msg, pingText);
     }
-  }async cmdOwner(jid,msg){const p=this.state.config.prefix;const text=`
+  }async cmdOwner(jid,msg){const p=this.state.config.prefix;const activeBot=this.state.config.botName||"YASHI HALLS";const ownerDisplay=this.state.config.ownerName||activeBot;const text=`
 \u{1F451} *BOT OWNER PROFILE*
 \u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501
-\u{1F464} *Name:* Yashi
-\u{1F4DE} *WhatsApp:* +${this.state.config.ownerNumber} (0740712934)
-\u{1F310} *Cloud:* YASHI HALLS Platform
+\u{1F464} *Name:* ${ownerDisplay}
+\u{1F916} *Bot:* ${activeBot}
+\u{1F4DE} *WhatsApp:* +${this.state.config.ownerNumber}
 \u{1F4AC} *Channel:* ${WHATSAPP_CHANNEL_URL}
 \u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501
-`.trim();await this.sendInteractiveButtonsOrFallback(jid,msg,{text,title:"\u{1F451} BOT OWNER PROFILE \u{1F451}",mode:"buttons",buttons:[{buttonId:`${p}menu`,buttonText:{displayText:"\u{1F4CB} OPEN MENU"}},{buttonId:`${p}ping`,buttonText:{displayText:"\u26A1 LATENCY PING"}},{buttonId:`${p}upgrade`,buttonText:{displayText:"\u{1F48E} UPGRADE TIER"}}],calls:[{displayText:"\u{1F4DE} OWNER HOTLINE",phoneNumber:OWNER_HOTLINE}],urls:[{displayText:"\u{1F4E2} WHATSAPP CHANNEL",url:WHATSAPP_CHANNEL_URL}]})}async cmdSetMode(jid,msg,isOwner,mode){if(!isOwner){await this.reply(jid,msg,"\u274C Only the bot owner is authorized to change operating mode.");return}this.state.config.mode=mode;this.addLog("INFO",`Bot mode switched to ${mode.toUpperCase()}`);await this.reply(jid,msg,`\u2705 *Bot mode set to ${mode.toUpperCase()}!*
+`.trim();await this.sendInteractiveButtonsOrFallback(jid,msg,{text,title:`\u{1F451} ${ownerDisplay.toUpperCase()} PROFILE \u{1F451}`,mode:"buttons",buttons:[{buttonId:`${p}menu`,buttonText:{displayText:"\u{1F4CB} OPEN MENU"}},{buttonId:`${p}ping`,buttonText:{displayText:"\u26A1 LATENCY PING"}},{buttonId:`${p}upgrade`,buttonText:{displayText:"\u{1F48E} UPGRADE TIER"}}],calls:[{displayText:"\u{1F4DE} OWNER HOTLINE",phoneNumber:OWNER_HOTLINE}],urls:[{displayText:"\u{1F4E2} WHATSAPP CHANNEL",url:WHATSAPP_CHANNEL_URL}]})}async cmdSetMode(jid,msg,isOwner,mode){if(!isOwner){await this.reply(jid,msg,"\u274C Only the bot owner is authorized to change operating mode.");return}this.state.config.mode=mode;this.addLog("INFO",`Bot mode switched to ${mode.toUpperCase()}`);await this.reply(jid,msg,`\u2705 *Bot mode set to ${mode.toUpperCase()}!*
 ${mode==="public"?"Everyone can now use bot commands.":"Only owner commands are accepted."}`)}  async cmdSong(jid: string, msg: any, query?: string) {
     const cleanQuery = (query || "").trim();
     const p = this.state.config.prefix || ".";
@@ -10000,7 +10022,7 @@ Old link has been invalidated.
 \u{1F195} *New Link:* https://chat.whatsapp.com/${newCode}`)}catch(err){await this.reply(jid,msg,`\u274C Failed to revoke invite code: ${err?.message||"Ensure bot is Group Admin"}`)}}async cmdGroupSetName(jid,msg,isGroup,name){if(!isGroup||!this.sock){await this.reply(jid,msg,"\u274C This command can only be used inside a WhatsApp Group.");return}if(!name||!name.trim()){await this.reply(jid,msg,`\u26A0\uFE0F Provide the new group name.
 _Example: ${this.state.config.prefix}setname Yashi Community_`);return}try{await this.sock.groupUpdateSubject(jid,name.trim());await this.reply(jid,msg,`\u270F\uFE0F Group name updated successfully to: *${name.trim()}*`)}catch(err){await this.reply(jid,msg,`\u274C Failed to update group name: ${err?.message||"Ensure bot is Group Admin"}`)}}async cmdGroupSetDesc(jid,msg,isGroup,desc){if(!isGroup||!this.sock){await this.reply(jid,msg,"\u274C This command can only be used inside a WhatsApp Group.");return}if(!desc||!desc.trim()){await this.reply(jid,msg,`\u26A0\uFE0F Provide the new group description.`);return}try{await this.sock.groupUpdateDescription(jid,desc.trim());await this.reply(jid,msg,`\u{1F4DD} Group description updated successfully!`)}catch(err){await this.reply(jid,msg,`\u274C Failed to update description: ${err?.message||"Ensure bot is Group Admin"}`)}}async cmdToggleChannelReact(jid,msg,isOwner,args){let enable;const lower=args.toLowerCase().trim();if(lower==="on"||lower==="true"||lower==="enable"){enable=true}else if(lower==="off"||lower==="false"||lower==="disable"){enable=false}else{enable=!this.state.config.channelAutoReact}this.updateConfig({channelAutoReact:enable});await this.reply(jid,msg,`\u26A1 *CHANNEL AUTO-REACT (\u0DA0\u0DD0\u0DB1\u0DBD\u0DCA \u0D94\u0DA7\u0DDD \u0DBB\u0DD2\u0D87\u0D9A\u0DCA\u0DA7\u0DCA)*: ${enable?"\u{1F7E2} \u0DC3\u0D9A\u0DCA\u200D\u0DBB\u0DD3\u0DBA\u0DBA\u0DD2 (ENABLED)":"\u{1F534} \u0D85\u0D9A\u0DCA\u200D\u0DBB\u0DD3\u0DBA\u0DBA\u0DD2 (DISABLED)"}
 \u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501
-WhatsApp Channel \u0DC4\u0DCF Newsletter \u0DB4\u0DAB\u0DD2\u0DC0\u0DD2\u0DA9 \u0DC3\u0DB3\u0DC4\u0DCF \u0DC3\u0DCA\u0DC0\u0DBA\u0D82\u0D9A\u0DCA\u200D\u0DBB\u0DD3\u0DBA\u0DC0 Random Reactions (\u2764\uFE0F, \u{1F525}, \u{1F44D}, \u{1F31F}, \u{1F680}, \u{1F389}, \u{1F60D}, \u{1F44F}, \u{1F4AF}, \u{1F929}) \u0DBA\u0DD0\u0DC0\u0DD3\u0DB8 ${enable?"\u0DC3\u0D9A\u0DCA\u200D\u0DBB\u0DD2\u0DBA \u0D9A\u0DBB \u0D87\u0DAD":"\u0D85\u0D9A\u0DCA\u200D\u0DBB\u0DD2\u0DBA \u0D9A\u0DBB \u0D87\u0DAD"}.`)}async cmdToggleAutoReply(jid,msg,isOwner,args){let enable;const lower=(args||"").toLowerCase().trim();if(lower==="on"||lower==="true"||lower==="enable"){enable=true}else if(lower==="off"||lower==="false"||lower==="disable"){enable=false}else{enable=!this.state.config.smartAutoReply}this.updateConfig({smartAutoReply:enable});await this.reply(jid,msg,`💬 *SINHALA & ENGLISH AUTO-REPLY (ස්වයංක්‍රීය පිළිතුරු)*: ${enable?"🟢 සක්‍රීයයි (ENABLED)":"🔴 අක්‍රීයයි (DISABLED)"}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n'hi', 'හායි', 'කොහොමද', 'good morning', 'thanks' වැනි පණිවිඩ සඳහා සුහදශීලී ස්වයංක්‍රීය පිළිතුරු යැවීම ${enable?"සක්‍රීය කර ඇත":"අක්‍රීය කර ඇත"}.`)}async cmdToggleVoiceReply(jid: string, msg: any, isOwner: boolean, args: string) { if (!isOwner) { await this.reply(jid, msg, `❌ *අවසර නැත (Access Denied):* Voice Reply සැකසුම් වෙනස් කළ හැක්කේ Bot Owner හට පමණි.`); return; } let enable: boolean; const lower = (args || "").toLowerCase().trim(); if (lower === "on" || lower === "true" || lower === "enable" || lower === "1") { enable = true; } else if (lower === "off" || lower === "false" || lower === "disable" || lower === "0") { enable = false; } else { enable = !this.state.config.voiceAutoReplyEnabled; } this.updateConfig({ voiceAutoReplyEnabled: enable }); await this.reply( jid, msg, `🎙️ *VOICE AUTO-REPLY (හඬපට ස්වයංක්‍රීය පිළිතුරු)*: ${enable ? "🟢 සක්‍රීයයි (ENABLED)" : "🔴 අක්‍රීයයි (DISABLED)"}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${ enable ? "චැට් එකේ ගැලපෙන වචනයක් (hi, bye, gm, adarei, kohomada, umma ආදී) එවූ විට ස්වයංක්‍රීයව හඬපටය (Voice Note) යවනු ලැබේ." : "ස්වයංක්‍රීය හඬපට යැවීම අක්‍රීය කර ඇත." }\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_Type *${this.state.config.prefix}voicereply on/off* to toggle._\n> ⚡ *ＰＯＷＥＲＥＤ  ＢＹ   ＹＡＳＨＩ   ＨＡＬＬＳ*` ); }async cmdSetBotName(jid,msg,isOwner,args){if(!isOwner){await this.reply(jid,msg,"🔒 This command is only for the bot owner.");return}const cleanName=args?.trim();if(!cleanName){await this.reply(jid,msg,`🤖 *Current Bot Name:* ${this.state.config.botName}\nTo change: *${this.state.config.prefix}botname <New Name>*`);return}this.updateConfig({botName:cleanName});await this.reply(jid,msg,`✅ *Bot Name Updated!*\nNew Name: *${cleanName}*`)}
+WhatsApp Channel \u0DC4\u0DCF Newsletter \u0DB4\u0DAB\u0DD2\u0DC0\u0DD2\u0DA9 \u0DC3\u0DB3\u0DC4\u0DCF \u0DC3\u0DCA\u0DC0\u0DBA\u0D82\u0D9A\u0DCA\u200D\u0DBB\u0DD3\u0DBA\u0DC0 Random Reactions (\u2764\uFE0F, \u{1F525}, \u{1F44D}, \u{1F31F}, \u{1F680}, \u{1F389}, \u{1F60D}, \u{1F44F}, \u{1F4AF}, \u{1F929}) \u0DBA\u0DD0\u0DC0\u0DD3\u0DB8 ${enable?"\u0DC3\u0D9A\u0DCA\u200D\u0DBB\u0DD2\u0DBA \u0D9A\u0DBB \u0D87\u0DAD":"\u0D85\u0D9A\u0DCA\u200D\u0DBB\u0DD2\u0DBA \u0D9A\u0DBB \u0D87\u0DAD"}.`)}async cmdToggleAutoReply(jid,msg,isOwner,args){let enable;const lower=(args||"").toLowerCase().trim();if(lower==="on"||lower==="true"||lower==="enable"){enable=true}else if(lower==="off"||lower==="false"||lower==="disable"){enable=false}else{enable=!this.state.config.smartAutoReply}this.updateConfig({smartAutoReply:enable});await this.reply(jid,msg,`💬 *SINHALA & ENGLISH AUTO-REPLY (ස්වයංක්‍රීය පිළිතුරු)*: ${enable?"🟢 සක්‍රීයයි (ENABLED)":"🔴 අක්‍රීයයි (DISABLED)"}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n'hi', 'හායි', 'කොහොමද', 'good morning', 'thanks' වැනි පණිවිඩ සඳහා සුහදශීලී ස්වයංක්‍රීය පිළිතුරු යැවීම ${enable?"සක්‍රීය කර ඇත":"අක්‍රීය කර ඇත"}.`)}async cmdToggleVoiceReply(jid: string, msg: any, isOwner: boolean, args: string) { if (!isOwner) { await this.reply(jid, msg, `❌ *අවසර නැත (Access Denied):* Voice Reply සැකසුම් වෙනස් කළ හැක්කේ Bot Owner හට පමණි.`); return; } let enable: boolean; const lower = (args || "").toLowerCase().trim(); if (lower === "on" || lower === "true" || lower === "enable" || lower === "1") { enable = true; } else if (lower === "off" || lower === "false" || lower === "disable" || lower === "0") { enable = false; } else { enable = !this.state.config.voiceAutoReplyEnabled; } this.updateConfig({ voiceAutoReplyEnabled: enable }); await this.reply( jid, msg, `🎙️ *VOICE AUTO-REPLY (හඬපට ස්වයංක්‍රීය පිළිතුරු)*: ${enable ? "🟢 සක්‍රීයයි (ENABLED)" : "🔴 අක්‍රීයයි (DISABLED)"}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${ enable ? "චැට් එකේ ගැලපෙන වචනයක් (hi, bye, gm, adarei, kohomada, umma ආදී) එවූ විට ස්වයංක්‍රීයව හඬපටය (Voice Note) යවනු ලැබේ." : "ස්වයංක්‍රීය හඬපට යැවීම අක්‍රීය කර ඇත." }\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_Type *${this.state.config.prefix}voicereply on/off* to toggle._\n> ⚡ *ＰＯＷＥＲＥＤ  ＢＹ   ＹＡＳＨＩ   ＨＡＬＬＳ*` ); }async cmdSetBotName(jid,msg,isOwner,args){if(!isOwner){await this.reply(jid,msg,"🔒 This command is only for the bot owner.");return}const cleanName=args?.trim();if(!cleanName){await this.reply(jid,msg,`🤖 *Current Bot Name:* ${this.state.config.botName}\n👑 *Current Owner Name:* ${this.state.config.ownerName||this.state.config.botName}\nTo change: *${this.state.config.prefix}botname <New Name>*`);return}this.updateConfig({botName:cleanName,ownerName:cleanName});await this.reply(jid,msg,`✅ *Bot Name & Owner Name Updated!*\n🤖 *New Bot Name:* *${cleanName}*\n👑 *New Owner Name:* *${cleanName}*`)}
 async cmdSetBotLogo(jid,msg,isOwner,args){if(!isOwner){await this.reply(jid,msg,"\u{1F512} This command is only for the bot owner.");return}const cleanUrl=args?.trim();if(!cleanUrl||!cleanUrl.startsWith("http")){await this.reply(jid,msg,`\u{1F5BC}\uFE0F Please provide a valid Image URL.
 Example: *${this.state.config.prefix}botlogo https://i.ibb.co/...*`);return}this.updateConfig({botLogoUrl:cleanUrl});await this.syncProfilePictureWithLogo(cleanUrl);await this.reply(jid,msg,`\u2705 *Bot Logo Updated & Synced to WhatsApp DP!*
 Logo: ${cleanUrl}`)}async cmdSetPrefix(jid,msg,isOwner,args){if(!isOwner){await this.reply(jid,msg,"\u{1F512} This command is only for the bot owner.");return}const cleanPrefix=args?.trim();if(!cleanPrefix||cleanPrefix.length>2){await this.reply(jid,msg,`\u26A1 Current Prefix: *${this.state.config.prefix}*
@@ -10162,7 +10184,89 @@ Usage: *${this.state.config.prefix}remind <time/duration> <message>*
   } catch (err: any) {
     await this.reply(jid, msg, `❌ *Voice Transcribe Error:* ${err?.message || err}`);
   }
-}async cmdSlotGame(jid,msg){const slots=["\u{1F3B0}","\u{1F352}","\u{1F34B}","\u{1F514}","\u{1F48E}","7\uFE0F\u20E3"];const s1=slots[Math.floor(Math.random()*slots.length)];const s2=slots[Math.floor(Math.random()*slots.length)];const s3=slots[Math.floor(Math.random()*slots.length)];const isWin=s1===s2&&s2===s3;const text=`
+}
+
+async cmdVoiceGen(jid: string, msg: any, args: string, forcedGender?: "girl" | "boy") {
+  const p = this.state.config.prefix || ".";
+  let gender: "girl" | "boy" = forcedGender || "girl";
+  let tone: "natural" | "sweet" | "deep" = "natural";
+  let textToSpeak = (args || "").trim();
+
+  if (!forcedGender && textToSpeak) {
+    const firstSpace = textToSpeak.search(/\s+/);
+    const firstWord = (firstSpace === -1 ? textToSpeak : textToSpeak.slice(0, firstSpace)).toLowerCase();
+    const restText = firstSpace === -1 ? "" : textToSpeak.slice(firstSpace).trim();
+    if (["boy", "male", "man", "b"].includes(firstWord)) {
+      gender = "boy";
+      textToSpeak = restText;
+    } else if (["girl", "female", "woman", "g"].includes(firstWord)) {
+      gender = "girl";
+      textToSpeak = restText;
+    }
+  }
+
+  if (textToSpeak) {
+    const lower = textToSpeak.toLowerCase();
+    if (gender === "boy" && lower.startsWith("deep ")) {
+      tone = "deep";
+      textToSpeak = textToSpeak.slice(5).trim();
+    } else if (gender === "girl" && lower.startsWith("sweet ")) {
+      tone = "sweet";
+      textToSpeak = textToSpeak.slice(6).trim();
+    }
+  }
+
+  if (!textToSpeak) {
+    const quotedMsg = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    if (quotedMsg) {
+      textToSpeak = extractTextFromWaMessage(quotedMsg).trim();
+    }
+  }
+
+  if (!textToSpeak) {
+    await this.reply(
+      jid,
+      msg,
+      `🎙️ *AI GIRL & BOY VOICE NOTE GENERATOR* ✨\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n👩 *Girl Voice:* \`${p}saygirl <text>\`\n👨 *Boy Voice:* \`${p}sayboy <text>\`\n🎭 *Custom:* \`${p}tts girl <text>\` / \`${p}tts boy <text>\`\n💬 *Reply Mode:* ඕනෑම text message එකකට reply කරලා \`${p}saygirl\` හෝ \`${p}sayboy\` එවන්න!\n\n💡 *Examples:*\n• *${p}saygirl Good morning යාලුවා! ඔයාට සුභ දවසක් වේවා.*\n• *${p}sayboy කොහොමද මචං, වැඩ ටික හොඳින්ද?*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_POWERED BY ${this.state.config.botName || "YASHI HALLS"}_`
+    );
+    return;
+  }
+
+  if (this.state.config.plan === "mini" && this.state.quotas.aiRequestsUsed >= this.state.quotas.aiQuotaMax) {
+    await this.reply(
+      jid,
+      msg,
+      `⚠️ *MINI Plan AI Quota Reached!* (${this.state.quotas.aiRequestsUsed}/${this.state.quotas.aiQuotaMax})\nUpgrade to *YASHI HALLS PRO* for high-speed unlimited AI Voice & Assistant tools!`
+    );
+    return;
+  }
+
+  this.state.quotas.aiRequestsUsed++;
+  this.state.totalAiQueries++;
+  this.addLog("INFO", `AI TTS (${gender.toUpperCase()}) query: "${textToSpeak.slice(0, 50)}..."`);
+
+  try {
+    await this.sock?.sendMessage(jid, { react: { text: "🎙️", key: msg.key } }).catch(() => {});
+    const res = await generateSpeechWithGemini({ text: textToSpeak, gender, tone });
+    if (res.success && res.audioBuffer && this.sock) {
+      await this.sock.sendMessage(
+        jid,
+        { audio: res.audioBuffer, mimetype: res.mimeType, ptt: true },
+        { quoted: msg }
+      );
+      await this.sock.sendMessage(jid, { react: { text: "✅", key: msg.key } }).catch(() => {});
+      this.addLog("SUCCESS", `AI ${gender.toUpperCase()} Voice Note (${res.voiceName}) delivered to ${jid}`);
+      return;
+    }
+    await this.sock?.sendMessage(jid, { react: { text: "❌", key: msg.key } }).catch(() => {});
+    await this.reply(jid, msg, res.error || "❌ හඬපටය (Voice Note) සෑදීමට නොහැකි විය.");
+  } catch (err: any) {
+    await this.sock?.sendMessage(jid, { react: { text: "❌", key: msg.key } }).catch(() => {});
+    await this.reply(jid, msg, `❌ *AI Voice Note Error:* ${err?.message || err}`);
+  }
+}
+
+async cmdSlotGame(jid,msg){const slots=["\u{1F3B0}","\u{1F352}","\u{1F34B}","\u{1F514}","\u{1F48E}","7\uFE0F\u20E3"];const s1=slots[Math.floor(Math.random()*slots.length)];const s2=slots[Math.floor(Math.random()*slots.length)];const s3=slots[Math.floor(Math.random()*slots.length)];const isWin=s1===s2&&s2===s3;const text=`
 \u{1F3B0} *YASHI HALLS CASINO SLOT MACHINE* \u{1F3B0}
 \u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501
 [  ${s1}  |  ${s2}  |  ${s3}  ]

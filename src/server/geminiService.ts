@@ -1,4 +1,12 @@
 import { GoogleGenAI } from "@google/genai";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import crypto from "crypto";
+import { execFile } from "child_process";
+import util from "util";
+
+const execFileAsync = util.promisify(execFile);
 
 export interface ChatMemoryItem {
   senderName: string;
@@ -13,9 +21,12 @@ export interface ChatMemoryItem {
 const FAST_MODEL = "gemini-3.5-flash-lite";
 const FALLBACK_MODEL = "gemini-helium";
 const TRANSCRIBE_MODEL = "gemini-3.5-transcribe";
+const TTS_MODEL = "gemini-3.8-flash-lite-tts";
 
 let cachedClient: GoogleGenAI | null = null;
 let cachedApiKey = "";
+let cachedAudioClient: GoogleGenAI | null = null;
+let cachedAudioApiKey = "";
 
 function getApiKey(): string | null {
   const key = process.env.GEMINI_API_KEY;
@@ -39,6 +50,24 @@ function getClient(): GoogleGenAI | null {
     },
   });
   return cachedClient;
+}
+
+// Dedicated module-scope v1beta client for Gemini 3.8 TTS models (SDK 3.x defaults to v1).
+function getAudioClient(): GoogleGenAI | null {
+  const apiKey = getApiKey();
+  if (!apiKey) return null;
+  if (cachedAudioClient && cachedAudioApiKey === apiKey) return cachedAudioClient;
+  cachedAudioApiKey = apiKey;
+  cachedAudioClient = new GoogleGenAI({
+    apiKey,
+    apiVersion: "v1beta",
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
+  return cachedAudioClient;
 }
 
 function normalizeMimeType(mimeType: string | undefined, fallback: string): string {
@@ -475,6 +504,155 @@ New message from ${params.senderName}: "${params.userText || "(Sent an image)"}"
       replyText: `පට්ට නේ ${params.senderName}! මම ඔයාට උදව් කරන්න ලෑස්තියි ❤️`,
       action: "none",
       success: false,
+    };
+  }
+}
+
+async function convertWavToOggOpus(wavBuffer: Buffer): Promise<{ buffer: Buffer; mimeType: string }> {
+  const id = crypto.randomBytes(6).toString("hex");
+  const tmpDir = os.tmpdir();
+  const wavPath = path.join(tmpDir, `yashi_tts_${id}.wav`);
+  const opusPath = path.join(tmpDir, `yashi_tts_${id}.opus`);
+  try {
+    await fs.promises.writeFile(wavPath, wavBuffer);
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-i",
+      wavPath,
+      "-c:a",
+      "libopus",
+      "-b:a",
+      "48k",
+      "-vbr",
+      "on",
+      opusPath,
+    ]);
+    const opusBuffer = await fs.promises.readFile(opusPath);
+    if (opusBuffer.length > 0) {
+      return { buffer: opusBuffer, mimeType: "audio/ogg; codecs=opus" };
+    }
+  } catch (err: any) {
+    console.warn("[GeminiService] ffmpeg WAV->Opus fallback to WAV:", err?.message || err);
+  } finally {
+    await fs.promises.unlink(wavPath).catch(() => {});
+    await fs.promises.unlink(opusPath).catch(() => {});
+  }
+  return { buffer: wavBuffer, mimeType: "audio/wav" };
+}
+
+export async function generateSpeechWithGemini(params: {
+  text: string;
+  gender: "girl" | "boy";
+  tone?: "natural" | "sweet" | "deep";
+}): Promise<{
+  audioBuffer?: Buffer;
+  mimeType: string;
+  voiceName: string;
+  success: boolean;
+  error?: string;
+}> {
+  const audioAi = getAudioClient();
+  if (!audioAi) {
+    return {
+      mimeType: "audio/ogg; codecs=opus",
+      voiceName: params.gender === "boy" ? "Puck" : "Kore",
+      success: false,
+      error: "⚠️ GEMINI_API_KEY සකසා නැත. AI Voice Note සක්‍රිය කිරීමට Settings > Secrets හි GEMINI_API_KEY එක් කරන්න.",
+    };
+  }
+
+  const cleanText = (params.text || "").trim().slice(0, 1200);
+  if (!cleanText) {
+    return {
+      mimeType: "audio/ogg; codecs=opus",
+      voiceName: params.gender === "boy" ? "Puck" : "Kore",
+      success: false,
+      error: "⚠️ කරුණාකර හඬපටයක් (Voice Note) සෑදීමට අවශ්‍ය වචන හෝ වාක්‍යය ඇතුළත් කරන්න.",
+    };
+  }
+
+  const isBoy = params.gender === "boy";
+  const voiceName = isBoy
+    ? params.tone === "deep"
+      ? "Charon"
+      : "Puck"
+    : params.tone === "sweet"
+    ? "Zephyr"
+    : "Kore";
+
+  const voiceStyle = isBoy
+    ? params.tone === "deep"
+      ? "Deep, calm, clear, warm male voice speaking naturally"
+      : "Clear, friendly, energetic young male voice speaking naturally and expressively"
+    : params.tone === "sweet"
+    ? "Soft, bright, gentle, sweet young female voice speaking expressively"
+    : "Warm, natural, clear, friendly young female voice speaking expressively";
+
+  const hasSinhala = /[\u0D80-\u0DFF]/.test(cleanText);
+  const hasTamil = /[\u0B80-\u0BFF]/.test(cleanText);
+  const detectedLanguage = hasSinhala ? "si-LK" : hasTamil ? "ta-LK" : "en-US";
+
+  const runTtsRequest = async (includeLanguage: boolean) => {
+    const speechEntry: Record<string, string> = includeLanguage
+      ? { language: detectedLanguage, voice: voiceName }
+      : { voice: voiceName };
+
+    return audioAi.interactions.create({
+      model: TTS_MODEL,
+      input: [
+        {
+          type: "text",
+          text: cleanText,
+          annotations: [
+            {
+              type: "speech_metadata",
+              style: voiceStyle,
+            },
+          ],
+        },
+      ],
+      response_format: { type: "audio" },
+      generation_config: {
+        speech_config: [speechEntry],
+      },
+      store: false,
+    });
+  };
+
+  try {
+    let interaction: any;
+    try {
+      interaction = await runTtsRequest(true);
+    } catch (firstErr: any) {
+      const msg = String(firstErr?.message || firstErr || "");
+      if (msg.includes("400") || msg.includes("INVALID_ARGUMENT") || msg.includes("language")) {
+        interaction = await runTtsRequest(false);
+      } else {
+        throw firstErr;
+      }
+    }
+
+    const audioPart = interaction?.output_audio;
+    if (!audioPart?.data) {
+      throw new Error("No audio data returned from Gemini TTS.");
+    }
+
+    const wavBuffer = Buffer.from(audioPart.data, "base64");
+    const converted = await convertWavToOggOpus(wavBuffer);
+
+    return {
+      audioBuffer: converted.buffer,
+      mimeType: converted.mimeType,
+      voiceName,
+      success: true,
+    };
+  } catch (error: any) {
+    console.warn("[GeminiService] TTS error:", error?.message || error);
+    return {
+      mimeType: "audio/ogg; codecs=opus",
+      voiceName,
+      success: false,
+      error: "❌ AI Voice Note දෝෂයක්: " + formatGeminiError(error),
     };
   }
 }

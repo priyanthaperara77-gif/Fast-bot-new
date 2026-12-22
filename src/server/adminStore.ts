@@ -31,7 +31,7 @@ const DEFAULT_BOT_STUDIO = {
   botLogoUrl: "https://i.ibb.co/n2fYpDV/file-000000007c3c8210ae1b96d28b22c655.png",
   prefix: ".",
   ownerNumber: "94740712934",
-  ownerName: "Sawrika Suraj",
+  ownerName: "YASHI HALLS MINI",
   baileysVersion: "2.3000.1017531287",
   browserName: "Chrome (Ubuntu)",
   channelUrl: "https://whatsapp.com/channel/0029Vb927N4GJP8MS1yurM2Z",
@@ -1031,6 +1031,21 @@ class AdminStore {
     if (!this.db.welcomedSessions) this.db.welcomedSessions = {};
     this.db.welcomedSessions[sessionKey] = Date.now();
     this.saveDatabase(this.db);
+  }
+
+  clearSessionWelcomed(userId: string): void {
+    if (!this.db.welcomedSessions) return;
+    const prefix = `${userId || "default"}_`;
+    let changed = false;
+    for (const key of Object.keys(this.db.welcomedSessions)) {
+      if (key.startsWith(prefix)) {
+        delete this.db.welcomedSessions[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.saveDatabase(this.db);
+    }
   }
 
   findMatchingVoiceReply(incomingText: string, customerId?: string) {

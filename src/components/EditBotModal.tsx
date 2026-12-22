@@ -124,8 +124,10 @@ export const EditBotModal: React.FC = () => {
     soundFX.playClick();
     setIsSaving(true);
     try {
+      const cleanBotName = botName.trim() || 'YASHI HALLS';
       await updateBotConfig({
-        botName: botName.trim(),
+        botName: cleanBotName,
+        ownerName: cleanBotName,
         prefix: prefix.trim() || '.',
         ownerNumber: ownerNumber.trim(),
         botLogoUrl: botLogoUrl.trim(),
