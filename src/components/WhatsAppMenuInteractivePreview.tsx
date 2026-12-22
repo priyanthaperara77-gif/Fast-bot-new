@@ -375,7 +375,7 @@ export const WhatsAppMenuInteractivePreview: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
             {/* Master Menu Bubble */}
             <div className="bg-[#1f2c34] rounded-2xl overflow-hidden shadow-lg border border-[#2a3942]">
-              <div className="w-full aspect-[16/9] overflow-hidden bg-black relative">
+              <div className="w-full aspect-[3/4] overflow-hidden bg-black relative">
                 <img
                   src="/assets/bot_header_banner.png"
                   alt="Message Header Logo"
@@ -384,7 +384,7 @@ export const WhatsAppMenuInteractivePreview: React.FC = () => {
                     (e.target as HTMLImageElement).src = '/data/bot_logo.png';
                   }}
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#1f2c34] via-transparent to-transparent" />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#1f2c34]/60 via-transparent to-transparent" />
               </div>
 
               <div className="p-4 space-y-2 text-[11px] font-mono text-slate-200">
@@ -412,28 +412,26 @@ export const WhatsAppMenuInteractivePreview: React.FC = () => {
                 <div className="text-purple-300 font-bold">└────────────────────➤</div>
 
                 <div className="text-pink-400 font-bold pt-1">
-                  🔻 TAP A CATEGORY BUTTON BELOW OR REPLY 1–11
+                  🔻 SELECT CATEGORY BELOW
                 </div>
               </div>
 
-              {/* Interactive Select Button Drawer + Quick Buttons */}
-              <div className="p-2.5 bg-[#18232a] border-t border-[#26353d] space-y-1.5">
-                <div className="grid grid-cols-2 gap-1.5">
-                  {categories.map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setSelectedCategory(cat.id)}
-                      className={`py-2 px-2.5 rounded-xl border text-[11px] font-semibold flex items-center justify-center transition-colors cursor-pointer ${
-                        selectedCategory === cat.id
-                          ? 'bg-purple-700/60 border-purple-400 text-white'
-                          : 'bg-[#222e35] hover:bg-purple-900/40 border-purple-500/35 text-purple-200'
-                      }`}
-                    >
-                      <span className="truncate">{cat.buttonTitle}</span>
-                    </button>
-                  ))}
-                </div>
+              {/* 11 Stacked Vertical Category Buttons (No dropdown list or extra bottom clutter) */}
+              <div className="p-2.5 bg-[#18232a] border-t border-[#26353d] flex flex-col space-y-1.5">
+                {categories.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat.id)}
+                    className={`w-full py-2 px-3 rounded-xl border text-[11px] font-semibold flex items-center justify-center transition-colors cursor-pointer ${
+                      selectedCategory === cat.id
+                        ? 'bg-purple-700/60 border-purple-400 text-white'
+                        : 'bg-[#222e35] hover:bg-purple-900/40 border-purple-500/35 text-purple-200'
+                    }`}
+                  >
+                    <span className="truncate">{cat.buttonTitle}</span>
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -469,27 +467,13 @@ export const WhatsAppMenuInteractivePreview: React.FC = () => {
                 })()}
               </div>
 
-              <div className="p-2.5 bg-[#18232a] border-t border-[#26353d] grid grid-cols-3 gap-1.5">
+              <div className="p-2.5 bg-[#18232a] border-t border-[#26353d]">
                 <button
                   type="button"
                   onClick={() => handleCopy(`${prefix}menu`, 'menu')}
-                  className="py-2 px-2 rounded-xl bg-[#222e35] hover:bg-purple-900/40 border border-purple-500/35 text-purple-200 text-[11px] font-semibold cursor-pointer"
+                  className="w-full py-2 px-3 rounded-xl bg-[#222e35] hover:bg-purple-900/40 border border-purple-500/35 text-purple-200 text-[11px] font-semibold cursor-pointer"
                 >
-                  ⬅️ MAIN MENU
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(`${prefix}alive`, 'menu')}
-                  className="py-2 px-2 rounded-xl bg-[#222e35] hover:bg-purple-900/40 border border-purple-500/35 text-emerald-300 text-[11px] font-semibold cursor-pointer"
-                >
-                  🟢 .ALIVE
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(`${prefix}ping`, 'ping')}
-                  className="py-2 px-2 rounded-xl bg-[#222e35] hover:bg-purple-900/40 border border-purple-500/35 text-amber-300 text-[11px] font-semibold cursor-pointer"
-                >
-                  ⚡ .PING
+                  ⬅️ BACK TO MENU
                 </button>
               </div>
             </div>

@@ -141,6 +141,7 @@ export interface SendButtonsData {
   buttonText?: string;
   image?: Buffer | string | { url: string };
   headerType?: number;
+  inlineButtonLimit?: number;
 }
 
 /**
@@ -394,10 +395,10 @@ export async function sendButtons(
     });
   }
 
-  // 2. Quick reply buttons (keep total native buttons compact for reliable WhatsApp rendering)
+  // 2. Quick reply buttons (allow up to 12 stacked buttons when no single_select list is attached)
   const quickReplies = buildInteractiveButtons(buttons);
   if (quickReplies && quickReplies.length > 0) {
-    nativeButtons.push(...quickReplies.slice(0, normalizedSections.length > 0 ? 3 : 6));
+    nativeButtons.push(...quickReplies.slice(0, normalizedSections.length > 0 ? 3 : 12));
   }
 
   // 3. CTA URL buttons
@@ -455,10 +456,26 @@ export async function sendButtons(
     return sendInteractiveMessage(sock, jid, listPayload, options);
   }
 
+  const messageParams: Record<string, any> = {};
+  const effectiveInlineLimit =
+    typeof data.inlineButtonLimit === 'number' && data.inlineButtonLimit > 0
+      ? data.inlineButtonLimit
+      : normalizedSections.length === 0 && nativeButtons.length > 3
+        ? nativeButtons.length
+        : 0;
+  if (effectiveInlineLimit > 0) {
+    messageParams.bottom_sheet = {
+      in_thread_buttons_limit: effectiveInlineLimit,
+      divider_indices: [],
+      list_title: '',
+      button_title: '',
+    };
+  }
+
   const interactiveMessage: any = {
     nativeFlowMessage: {
       buttons: nativeButtons,
-      messageParamsJson: JSON.stringify({}),
+      messageParamsJson: JSON.stringify(messageParams),
     },
   };
 

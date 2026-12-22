@@ -74,7 +74,6 @@ import {
   resolveMenuCategory11,
   buildVerticalCategoryText,
   buildCategoryCardItems,
-  buildInteractiveCategorySections,
   formatCommandLineWithPrefix,
 } from "./menuCatalog";
 import { handleExpandedCommands } from "./expandedCommands";
@@ -222,11 +221,12 @@ class BotEngine {
     this.cachedLogoBuffer = null;
     this.lastCachedLogoUrl = '';
     const initialCandidates = [
-      path.resolve(process.cwd(), 'public', 'assets', 'aistudio', 'IMG-20261210-WA0010_7cad443d.jpg'),
-      path.resolve(process.cwd(), 'data', 'bot_header_banner.png'),
       path.resolve(process.cwd(), 'public', 'assets', 'bot_header_banner.png'),
+      path.resolve(process.cwd(), 'data', 'bot_header_banner.png'),
       path.resolve(process.cwd(), 'data', 'bot_logo.png'),
       path.resolve(process.cwd(), 'data', 'bot_logo_opt.jpg'),
+      '/data/bot_header_banner.png',
+      '/public/assets/bot_header_banner.png',
       '/data/bot_logo_opt.jpg',
       '/app/applet/data/bot_logo_opt.jpg',
     ];
@@ -6848,12 +6848,10 @@ ${movie.hasSinhalaSub ? "📝 *Sinhala Subtitles Included*" : ""}
     }
 
     const candidatePaths = [
-      path.resolve(process.cwd(), 'public', 'assets', 'aistudio', 'IMG-20261210-WA0010_7cad443d.jpg'),
-      path.resolve(process.cwd(), 'data', 'bot_header_banner.png'),
       path.resolve(process.cwd(), 'public', 'assets', 'bot_header_banner.png'),
-      '/public/assets/aistudio/IMG-20261210-WA0010_7cad443d.jpg',
-      '/data/bot_header_banner.png',
+      path.resolve(process.cwd(), 'data', 'bot_header_banner.png'),
       '/public/assets/bot_header_banner.png',
+      '/data/bot_header_banner.png',
       path.resolve(process.cwd(), 'data', 'bot_logo.png'),
       path.resolve(process.cwd(), 'data', 'bot_logo_opt.jpg'),
       '/data/bot_logo.png',
@@ -6901,8 +6899,8 @@ ${movie.hasSinhalaSub ? "📝 *Sinhala Subtitles Included*" : ""}
       const logoBuf = await this.getLogoBuffer();
       if (logoBuf) {
         const thumb = await sharp(logoBuf)
-          .resize(600, 350, { fit: 'cover' })
-          .jpeg({ quality: 75 })
+          .resize(600, 800, { fit: 'cover' })
+          .jpeg({ quality: 80 })
           .toBuffer();
         try { fs.writeFileSync(thumbPath, thumb); } catch {}
         return thumb;
@@ -7242,13 +7240,8 @@ ${commandLines}
               buttonText: { displayText: b.displayText },
             }))
           : [
-              { buttonId: `${p}menu`, buttonText: { displayText: "⬅️ MAIN MENU" } },
-              { buttonId: `${p}alive`, buttonText: { displayText: "🟢 .ALIVE" } },
-              { buttonId: `${p}ping`, buttonText: { displayText: "⚡ .PING" } },
+              { buttonId: `${p}menu`, buttonText: { displayText: "⬅️ BACK TO MENU" } },
             ];
-
-      const switcherSections =
-        options.includeCategorySwitcher === false ? undefined : buildInteractiveCategorySections(p);
 
       try {
         await sendButtons(
@@ -7257,7 +7250,6 @@ ${commandLines}
           {
             text: cleanCaption,
             footer: `© ${cleanBotTitle}`,
-            ...(switcherSections ? { buttonText: "📂 OTHER CATEGORIES", sections: switcherSections } : {}),
             buttons: quickBtns,
             copyCodes: options.copyCodes,
           },
@@ -7266,21 +7258,7 @@ ${commandLines}
         this.addLog("INFO", `🔘 [BUTTON MENU] Delivered vertical submenu "${options.title}" to ${jid.split("@")[0]}`);
         return;
       } catch (btnErr: any) {
-        try {
-          await sendButtons(
-            this.sock,
-            jid,
-            {
-              text: cleanCaption,
-              footer: `© ${cleanBotTitle}`,
-              buttons: quickBtns,
-            },
-            { quoted: msg, onSentMessage: (m: any) => this.cacheMessage(m) }
-          );
-          return;
-        } catch (btnErr2: any) {
-          this.addLog("WARN", `[BUTTON SUBMENU] Native button send notice: ${btnErr2?.message || btnErr?.message}, using text fallback.`);
-        }
+        this.addLog("WARN", `[BUTTON SUBMENU] Native button send notice: ${btnErr?.message || btnErr}, using text fallback.`);
       }
     }
 
@@ -7408,17 +7386,9 @@ ${commandLines}
     const platformLabel = process.platform === "linux" ? "Linux" : process.platform;
     const totalCmdCount = MENU_CATEGORIES_11.reduce((acc, c) => acc + c.commands.length, 0);
 
-    const buildMasterMenuText = (isButtonView: boolean) => {
+    const buildMasterMenuText = (includeTextCategories: boolean) => {
       const menuOwnerDisplay = this.state.config.ownerName || this.state.config.botName || "YASHI HALLS";
-      const categoryIndexLines = MENU_CATEGORIES_11.map(
-        (cat) => `│ ${String(cat.id).padStart(2, '0')}. ${cat.emoji} ${cat.title}`
-      ).join('\n');
-
-      const hintLine = isButtonView
-        ? `🔻 TAP A CATEGORY BUTTON BELOW OR REPLY 1–11`
-        : `💡 Reply *1–11* or type *${p}menu <1-11>* • *${p}btn on* (Buttons)`;
-
-      return `┌───〔 ${cleanBotTitle} 〕───➤
+      const baseText = `┌───〔 ${cleanBotTitle} 〕───➤
 │❍ 👑 *Owner* : ${menuOwnerDisplay}
 │❍ ⚙️ *Mode* : ${botModeUpper}
 │❍ 🔣 *Prefix* : ${p}
@@ -7431,28 +7401,35 @@ ${commandLines}
 │❍ 💻 *Platform* : ${platformLabel}
 │❍ 🤖 *Version* : 1.0.2
 └────────────────────➤
-┌───〔 📂 BOT CATEGORIES (1–11) 〕───➤
+
+🔻 SELECT CATEGORY BELOW`;
+
+      if (!includeTextCategories) return baseText;
+
+      const categoryIndexLines = MENU_CATEGORIES_11.map(
+        (cat) => `│ ${String(cat.id).padStart(2, '0')}. ${cat.emoji} ${cat.title} • ${p}menu ${cat.id}`
+      ).join('\n');
+
+      return `${baseText}
+┌───〔 📂 CATEGORIES (1–11) 〕───➤
 ${categoryIndexLines}
 └────────────────────➤
-
-${hintLine}
+💡 Reply *1–11* • *${p}btn on* (Buttons)
 © ${cleanBotTitle}`;
     };
 
-    // 1B. Default Dedicated Interactive WhatsApp Button System (All 11 Categories in Select List + Quick Buttons + Logo)
+    // 1B. Dedicated Interactive WhatsApp Button System (11 stacked quick_reply category buttons + top logo banner)
     if (useButtonUi && this.sock) {
-      const buttonMenuText = buildMasterMenuText(true);
+      const buttonMenuText = buildMasterMenuText(false);
 
       const menuBtnBase = {
         text: buttonMenuText,
         footer: `© ${cleanBotTitle}`,
-        buttonText: "📂 SELECT CATEGORY (1-11)",
-        sections: buildInteractiveCategorySections(p),
-        buttons: [
-          { buttonId: `${p}menu 11`, buttonText: { displayText: "⚙️ OWNER & SETTINGS" } },
-          { buttonId: `${p}menu 1`, buttonText: { displayText: "🤖 AI & VOICE" } },
-          { buttonId: `${p}alive`, buttonText: { displayText: "🟢 .ALIVE" } },
-        ],
+        inlineButtonLimit: MENU_CATEGORIES_11.length,
+        buttons: MENU_CATEGORIES_11.map((cat) => ({
+          buttonId: `${p}menu ${cat.id}`,
+          buttonText: { displayText: cat.buttonLabel },
+        })),
       };
       const sendOpts = { quoted: msg, onSentMessage: (m: any) => this.cacheMessage(m) };
 
@@ -7469,13 +7446,13 @@ ${hintLine}
           sendOpts
         );
         this.classicMenuContext.set(jid, Date.now());
-        this.addLog("INFO", `🔘 [BUTTON MASTER MENU] Delivered interactive 11-category button menu with logo to ${senderNumber}`);
+        this.addLog("INFO", `🔘 [BUTTON MASTER MENU] Delivered interactive 11-button menu with logo to ${senderNumber}`);
         return;
       } catch (btnErr: any) {
         try {
           await sendButtons(this.sock, jid, menuBtnBase, sendOpts);
           this.classicMenuContext.set(jid, Date.now());
-          this.addLog("INFO", `🔘 [BUTTON MASTER MENU] Delivered interactive 11-category button menu to ${senderNumber}`);
+          this.addLog("INFO", `🔘 [BUTTON MASTER MENU] Delivered interactive 11-button menu to ${senderNumber}`);
           return;
         } catch (btnErr2: any) {
           this.addLog("WARN", `[BUTTON MASTER MENU] NativeFlow delivery notice: ${btnErr2?.message || btnErr?.message}, falling back to text menu.`);
@@ -7487,7 +7464,7 @@ ${hintLine}
     this.classicMenuContext.set(jid, Date.now());
     this.addLog("INFO", `📱 [BOT TEXT MENU] Delivering Logo + 11-Category Menu (${detectedDevice}) to ${senderNumber}`);
 
-    const masterMenu = buildMasterMenuText(false);
+    const masterMenu = buildMasterMenuText(true);
 
     if (this.sock) {
       try {
