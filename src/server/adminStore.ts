@@ -73,7 +73,7 @@ const DEFAULT_BOT_STUDIO = {
     antiLink: true,
     antiSpam: true,
     autoReadStatus: true,
-    callDetectorEnabled: true,
+    callDetectorEnabled: false,
     channelAutoReact: false,
     smartAutoReply: false
   }

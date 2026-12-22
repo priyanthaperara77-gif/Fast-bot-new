@@ -1,45 +1,50 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { 
-  Menu, 
-  Bell, 
-  ChevronDown, 
-  Settings, 
-  Wallet, 
-  CreditCard, 
+import {
+  Menu,
+  Bell,
+  Settings,
+  Wallet,
+  CreditCard,
   LogOut,
   Moon,
   Sun,
-  ShieldAlert
+  ShieldAlert,
+  Globe,
+  User,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
+import { useLanguage, LANGUAGE_OPTIONS } from '../context/LanguageContext';
 import { APP_CONFIG } from '../data/initialData';
 import { soundFX } from '../utils/sound';
 import { getPlanTheme } from '../utils/planTheme';
 
 export const Header: React.FC = () => {
-  const { 
-    user, 
-    coins, 
-    theme, 
-    setTheme, 
-    setActiveTab, 
-    setIsSidebarOpen, 
-    notifications, 
+  const {
+    user,
+    coins,
+    theme,
+    setTheme,
+    setActiveTab,
+    setIsSidebarOpen,
+    notifications,
     markAllNotificationsRead,
     subscriptionSummary,
     logout,
-    isAdmin
+    isAdmin,
   } = useApp();
+  const { lang, setLang, t } = useLanguage();
 
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [logoError, setLogoError] = useState(false);
 
   const userMenuRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
 
-  const unreadCount = notifications.filter(n => !n.read).length;
+  const unreadCount = notifications.filter((n) => !n.read).length;
   const pt = getPlanTheme(user.plan);
+  const isMini = user.plan === 'mini';
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -60,66 +65,68 @@ export const Header: React.FC = () => {
   };
 
   return (
-    <header className={`sticky top-0 z-40 w-full ${pt.headerBg} backdrop-blur-2xl border-b ${pt.headerBorder} px-3 sm:px-5 py-2.5 transition-colors duration-300`}>
-      {/* Top Cyber Laser Glow Line */}
-      <div className={`absolute top-0 left-0 right-0 h-[2px] ${pt.headerLaserLine} opacity-90 transition-all duration-300`} />
-
-      <div className="max-w-5xl mx-auto flex items-center justify-between gap-3 relative">
-        {/* Left: Hamburger & Brand */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          <motion.button
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.92 }}
+    <header
+      className={`sticky top-0 z-40 w-full ${pt.headerBg} backdrop-blur-md border-b ${pt.headerBorder} px-3 sm:px-5 h-15 flex items-center transition-colors duration-200`}
+    >
+      <div className="w-full max-w-6xl mx-auto flex items-center justify-between gap-3">
+        {/* Left: Menu trigger & user logo wordmark */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button
+            type="button"
             onClick={() => {
               soundFX.playClick();
               setIsSidebarOpen(true);
             }}
             aria-label="Open navigation menu"
-            className="p-1.5 rounded-xl text-slate-300 hover:text-white hover:bg-[#0c1626] border border-transparent hover:border-[#1a2c46] transition-colors"
+            className={`p-2 rounded-lg transition-colors cursor-pointer shrink-0 ${
+              isMini
+                ? 'text-[#5c4964] hover:text-[#d81b76] hover:bg-pink-50'
+                : 'text-neutral-300 hover:text-white hover:bg-white/[0.06]'
+            }`}
           >
-            <Menu className="w-5 h-5 sm:w-6 sm:h-6" />
-          </motion.button>
+            <Menu className="w-5 h-5" />
+          </button>
 
-          {/* Logo Badge & Brand Name */}
-          <motion.div 
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
+          <button
+            type="button"
             onClick={() => {
               soundFX.playClick();
               setActiveTab('dashboard');
             }}
-            className="flex items-center gap-2.5 cursor-pointer select-none group"
+            className="flex items-center gap-2.5 cursor-pointer select-none group whitespace-nowrap shrink-0"
           >
-            <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden border ${pt.logoBorder} bg-[#071120] shrink-0 transition-all p-0.5 relative`}>
-              <img
-                src={APP_CONFIG.logoUrl}
-                alt="YASHI HALLS Logo"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-contain rounded-full"
-                onError={(e) => {
-                  (e.target as HTMLElement).style.display = 'none';
-                }}
-              />
-              <div className="absolute inset-0 rounded-full border border-white/10 pointer-events-none" />
+            <div
+              className={`w-8 h-8 rounded-full overflow-hidden border ${pt.logoBorder} ${
+                isMini ? 'bg-white' : 'bg-[#121916]'
+              } shrink-0 flex items-center justify-center`}
+            >
+              {!logoError ? (
+                <img
+                  src={APP_CONFIG.logoUrl}
+                  alt="YASHI HALLS"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                  onError={() => setLogoError(true)}
+                />
+              ) : (
+                <span className={`text-xs font-bold ${pt.accentText}`}>YH</span>
+              )}
             </div>
-            <div className="flex items-center font-black text-base sm:text-lg tracking-tight">
-              <span className="text-white">YASHI</span>
-              <span className={`${pt.brandAccentText} ml-1.5 transition-colors`}>
-                HALLS
-              </span>
-            </div>
-          </motion.div>
+            <span className={`font-bold text-base tracking-tight ${isMini ? 'text-[#241428]' : 'text-white'}`}>
+              YASHI <span className={pt.brandAccentText}>HALLS</span>
+            </span>
+          </button>
         </div>
 
-        {/* Right: Actions */}
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        {/* Right: Plan shortcut, Coin balance, Notifications, Account menu */}
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => {
               soundFX.playClick();
               setActiveTab('subscription');
             }}
-            className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border ${pt.subChipCls} text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors`}
+            className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border ${pt.subChipCls} text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors tabular-nums`}
           >
             <CreditCard className={`w-3.5 h-3.5 ${pt.subChipIconText} shrink-0`} />
             <span>
@@ -127,106 +134,99 @@ export const Header: React.FC = () => {
                 ? `${user.plan.toUpperCase()} · ADMIN`
                 : user.plan !== 'mini' && (subscriptionSummary?.daysRemaining ?? 0) > 0
                 ? `${user.plan.toUpperCase()} · ${subscriptionSummary?.daysRemaining}d`
-                : 'Subscriptions'}
+                : t.bottomPlans}
             </span>
           </button>
 
-          {/* Animated Coin Pill (Matching Screenshot: Gold $ icon + 1630) */}
-          <motion.button
-            whileHover={{ scale: 1.04, y: -1 }}
-            whileTap={{ scale: 0.96 }}
+          <button
+            type="button"
             onClick={() => {
               soundFX.playCoin();
               setActiveTab('wallet');
             }}
-            className="relative flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#081222] border border-[#162740] hover:border-cyan-500/50 text-slate-200 hover:text-white transition-all shadow-[0_0_15px_rgba(0,0,0,0.5)] group"
-            title="View Coin Wallet"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              isMini
+                ? 'bg-white border-pink-200/90 hover:border-amber-400 text-[#241428]'
+                : 'bg-white/[0.04] border-white/10 hover:border-amber-400/50 text-white'
+            }`}
+            title={t.menuWallet}
           >
-            <div className="w-5 h-5 rounded-full bg-gradient-to-tr from-amber-500 to-yellow-300 text-slate-950 flex items-center justify-center font-black text-xs shadow-[0_0_8px_rgba(245,158,11,0.6)]">
+            <span className="w-4 h-4 rounded-full bg-amber-400 text-[#181104] flex items-center justify-center font-bold text-[10px]">
               $
-            </div>
-            <motion.span 
-              key={coins}
-              initial={{ scale: 1.2 }}
-              animate={{ scale: 1 }}
-              className="text-xs sm:text-sm font-bold text-white tabular-nums tracking-wide"
-            >
-              {coins}
-            </motion.span>
-          </motion.button>
+            </span>
+            <span className="text-xs font-semibold tabular-nums">{coins}</span>
+          </button>
 
-          {/* Notifications Bell with Red Indicator Dot */}
+          {/* Notifications */}
           <div className="relative" ref={notifRef}>
-            <motion.button
-              whileHover={{ scale: 1.08 }}
-              whileTap={{ scale: 0.92 }}
+            <button
+              type="button"
               onClick={() => {
                 soundFX.playClick();
                 setIsNotifOpen(!isNotifOpen);
               }}
-              aria-label="Notifications"
-              className="relative p-2 rounded-xl text-slate-300 hover:text-white hover:bg-[#0c1626] border border-transparent hover:border-[#1a2c46] transition-colors"
+              aria-label={t.menuNotifications}
+              className={`relative p-2 rounded-lg transition-colors cursor-pointer ${
+                isMini
+                  ? 'text-[#5c4964] hover:text-[#d81b76] hover:bg-pink-50'
+                  : 'text-neutral-300 hover:text-white hover:bg-white/[0.06]'
+              }`}
             >
-              <Bell className="w-5 h-5" />
+              <Bell className="w-4.5 h-4.5" />
               {unreadCount > 0 && (
-                <span className="absolute top-1.5 right-1.5 flex h-2.5 w-2.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.8)]" />
-                </span>
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500" />
               )}
-            </motion.button>
+            </button>
 
-            {/* Notification Popover */}
             <AnimatePresence>
               {isNotifOpen && (
                 <motion.div
-                  initial={{ opacity: 0, y: 8, scale: 0.95 }}
+                  initial={{ opacity: 0, y: 6, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 8, scale: 0.95 }}
-                  transition={{ duration: 0.15, ease: 'easeOut' }}
-                  className="absolute right-0 mt-2 w-80 sm:w-96 rounded-3xl bg-[#081222]/95 backdrop-blur-2xl border border-[#162740] shadow-[0_15px_40px_rgba(0,0,0,0.7)] p-4 z-50"
+                  exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                  transition={{ duration: 0.14 }}
+                  className={`absolute right-0 mt-2 w-80 sm:w-96 rounded-xl ${pt.dropdownBg} border ${
+                    isMini ? 'border-pink-200/80 shadow-[0_14px_38px_rgba(192,38,211,0.14)]' : 'border-white/12 shadow-2xl'
+                  } p-4 z-50`}
                 >
-                  <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#122238]">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-xs uppercase tracking-wider text-slate-200">
-                        Notifications
-                      </span>
-                      {unreadCount > 0 && (
-                        <span className="text-[10px] bg-cyan-500/20 text-cyan-400 px-2 py-0.5 rounded-full font-mono font-bold">
-                          {unreadCount} new
-                        </span>
-                      )}
-                    </div>
+                  <div className={`flex items-center justify-between pb-3 mb-3 border-b ${isMini ? 'border-pink-100' : 'border-white/[0.08]'}`}>
+                    <span className={`font-semibold text-xs ${isMini ? 'text-[#241428]' : 'text-white'}`}>
+                      {t.menuNotifications}
+                      {unreadCount > 0 ? ` · ${unreadCount}` : ''}
+                    </span>
                     {unreadCount > 0 && (
                       <button
+                        type="button"
                         onClick={markAllNotificationsRead}
-                        className="text-xs text-cyan-400 hover:text-cyan-300 font-semibold transition-colors"
+                        className={`text-xs ${pt.accentText} ${pt.accentTextHover} font-medium cursor-pointer`}
                       >
-                        Mark all read
+                        {t.menuMarkAllRead}
                       </button>
                     )}
                   </div>
 
                   <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
                     {notifications.length === 0 ? (
-                      <div className="text-center py-6 text-xs text-slate-400 font-mono">
-                        No notifications yet.
+                      <div className={`text-center py-6 text-xs ${isMini ? 'text-[#7c6785]' : 'text-neutral-400'}`}>
+                        {t.menuNoNotifications}
                       </div>
                     ) : (
                       notifications.map((n) => (
                         <div
                           key={n.id}
-                          className={`p-3 rounded-2xl text-xs transition-colors ${
-                            n.read 
-                              ? 'bg-[#0a1526]/40 text-slate-400 border border-transparent' 
-                              : 'bg-[#0e1d32] text-slate-200 border border-cyan-500/20'
+                          className={`p-3 rounded-lg text-xs transition-colors ${
+                            isMini
+                              ? n.read
+                                ? 'bg-[#fdf7fb] text-[#705b78]'
+                                : 'bg-pink-50/70 text-[#241428] border border-pink-200/80'
+                              : n.read
+                              ? 'bg-white/[0.02] text-neutral-400'
+                              : 'bg-white/[0.05] text-neutral-200 border border-white/10'
                           }`}
                         >
-                          <div className="font-bold text-white mb-0.5">{n.title}</div>
-                          <div className="text-slate-400 leading-relaxed">{n.message}</div>
-                          <div className="text-[10px] text-slate-400 font-mono mt-1.5">
-                            {n.time}
-                          </div>
+                          <div className={`font-semibold mb-0.5 ${isMini ? 'text-[#241428]' : 'text-white'}`}>{n.title}</div>
+                          <div className={`leading-relaxed ${isMini ? 'text-[#5c4964]' : 'text-neutral-400'}`}>{n.message}</div>
+                          <div className={`text-[11px] mt-1 tabular-nums ${isMini ? 'text-[#8a7594]' : 'text-neutral-500'}`}>{n.time}</div>
                         </div>
                       ))
                     )}
@@ -236,116 +236,171 @@ export const Header: React.FC = () => {
             </AnimatePresence>
           </div>
 
-          {/* User Profile Avatar with Online Badge */}
+          {/* Account Menu */}
           <div className="relative" ref={userMenuRef}>
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
+            <button
+              type="button"
               onClick={() => {
                 soundFX.playClick();
                 setIsUserMenuOpen(!isUserMenuOpen);
               }}
               aria-label="User account menu"
-              className="flex items-center gap-1.5 p-0.5 rounded-full hover:ring-2 hover:ring-cyan-500/40 transition-all"
+              className={`w-8 h-8 rounded-full border ${pt.heroBadgeCls} font-semibold text-xs flex items-center justify-center transition-colors cursor-pointer`}
             >
-              <div className="relative">
-                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-gradient-to-tr from-blue-600 via-indigo-600 to-cyan-500 text-white font-black text-sm flex items-center justify-center shadow-[0_0_15px_rgba(59,130,246,0.5)] border border-cyan-400/40">
-                  {user.username ? user.username.charAt(0).toUpperCase() : 'L'}
-                </div>
-                {/* Green Online Dot */}
-                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#040814] shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
-              </div>
-            </motion.button>
+              {user.username ? user.username.charAt(0).toUpperCase() : 'Y'}
+            </button>
 
-            {/* Dropdown Menu */}
             <AnimatePresence>
               {isUserMenuOpen && (
                 <motion.div
-                  initial={{ opacity: 0, y: 8, scale: 0.95 }}
+                  initial={{ opacity: 0, y: 6, scale: 0.97 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 8, scale: 0.95 }}
-                  transition={{ duration: 0.15, ease: 'easeOut' }}
-                  className="absolute right-0 mt-2 w-60 rounded-3xl bg-[#081222]/95 backdrop-blur-2xl border border-[#162740] shadow-[0_15px_40px_rgba(0,0,0,0.7)] py-2.5 z-50 divide-y divide-[#122238]"
+                  exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                  transition={{ duration: 0.14 }}
+                  className={`absolute right-0 mt-2 w-64 rounded-xl ${pt.dropdownBg} border ${
+                    isMini
+                      ? 'border-pink-200/80 shadow-[0_14px_38px_rgba(192,38,211,0.14)] divide-pink-100'
+                      : 'border-white/12 shadow-2xl divide-white/[0.08]'
+                  } py-2 z-50 divide-y`}
                 >
                   <div className="px-4 py-2.5">
-                    <div className="font-bold text-sm text-white truncate">
-                      {user.username}
+                    <div className={`font-semibold text-sm truncate ${isMini ? 'text-[#241428]' : 'text-white'}`}>{user.username}</div>
+                    <div className={`text-xs ${pt.accentText} mt-0.5 capitalize`}>
+                      {user.plan} plan
                     </div>
-                    <div className={`text-xs ${pt.accentText} font-mono uppercase tracking-wider mt-0.5 flex items-center gap-1.5`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${pt.bottomNavActiveBar}`} />
-                      <span>{user.plan} plan</span>
+                  </div>
+
+                  {/* Language Selector inside account menu */}
+                  <div className="px-4 py-2.5 space-y-2">
+                    <div className={`flex items-center gap-1.5 text-xs ${isMini ? 'text-[#705b78]' : 'text-neutral-400'}`}>
+                      <Globe className="w-3.5 h-3.5" />
+                      <span>{t.menuLanguage}</span>
+                    </div>
+                    <div className={`grid grid-cols-3 gap-1 p-0.5 rounded-lg border ${isMini ? 'bg-[#fdf4f9] border-pink-200/70' : 'bg-white/[0.04] border-white/[0.08]'}`}>
+                      {LANGUAGE_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.code}
+                          type="button"
+                          onClick={() => {
+                            soundFX.playClick();
+                            setLang(opt.code);
+                          }}
+                          className={`py-1 px-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                            lang === opt.code
+                              ? pt.accentSolidBtn
+                              : isMini
+                              ? 'text-[#5c4964] hover:text-[#241428]'
+                              : 'text-neutral-300 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
                   <div className="py-1.5">
                     {isAdmin && (
                       <button
+                        type="button"
                         onClick={() => {
                           soundFX.playSuccess();
                           setActiveTab('admin');
                           setIsUserMenuOpen(false);
                         }}
-                        className="w-full flex items-center justify-between px-4 py-2 text-xs sm:text-sm text-amber-300 hover:text-amber-200 hover:bg-amber-950/40 transition-colors text-left font-bold border-b border-[#162740] mb-1"
+                        className="w-full flex items-center justify-between px-4 py-2 text-xs sm:text-sm text-amber-300 hover:bg-amber-500/10 transition-colors text-left font-medium cursor-pointer"
                       >
-                        <div className="flex items-center gap-2.5">
+                        <span className="flex items-center gap-2.5">
                           <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
-                          <span>ADMIN PANEL</span>
-                        </div>
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono font-bold">
-                          ROOT
+                          <span>{t.menuAdminPanel}</span>
                         </span>
                       </button>
                     )}
 
                     <button
+                      type="button"
                       onClick={() => {
                         soundFX.playClick();
+                        try {
+                          sessionStorage.setItem('yashi_settings_initial_tab', 'bot');
+                          window.dispatchEvent(new Event('yashi-settings-tab'));
+                        } catch {}
                         setActiveTab('settings');
                         setIsUserMenuOpen(false);
                       }}
-                      className="w-full flex items-center gap-2.5 px-4 py-2 text-xs sm:text-sm text-slate-300 hover:text-white hover:bg-[#0e1d32] transition-colors text-left"
+                      className={`w-full flex items-center gap-2.5 px-4 py-2 text-xs sm:text-sm transition-colors text-left cursor-pointer ${
+                        isMini ? 'text-[#4b3953] hover:text-[#d81b76] hover:bg-pink-50' : 'text-neutral-300 hover:text-white hover:bg-white/[0.05]'
+                      }`}
                     >
-                      <Settings className="w-4 h-4 text-slate-400" />
-                      <span>Settings</span>
+                      <Settings className={`w-4 h-4 ${pt.accentText}`} />
+                      <span>{lang === 'si' ? 'බොට් සැකසුම්' : lang === 'ta' ? 'போட் அமைப்புகள்' : 'Bot Settings'}</span>
                     </button>
 
                     <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playClick();
+                        try {
+                          sessionStorage.setItem('yashi_settings_initial_tab', 'account');
+                          window.dispatchEvent(new Event('yashi-settings-tab'));
+                        } catch {}
+                        setActiveTab('settings');
+                        setIsUserMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center gap-2.5 px-4 py-2 text-xs sm:text-sm transition-colors text-left cursor-pointer ${
+                        isMini ? 'text-[#4b3953] hover:text-[#d81b76] hover:bg-pink-50' : 'text-neutral-300 hover:text-white hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <User className={`w-4 h-4 ${isMini ? 'text-[#8a7594]' : 'text-neutral-400'}`} />
+                      <span>{lang === 'si' ? 'ගිණුමේ විස්තර' : lang === 'ta' ? 'கணக்கு விவரங்கள்' : 'Account Details'}</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => {
                         soundFX.playCoin();
                         setActiveTab('wallet');
                         setIsUserMenuOpen(false);
                       }}
-                      className="w-full flex items-center gap-2.5 px-4 py-2 text-xs sm:text-sm text-slate-300 hover:text-white hover:bg-[#0e1d32] transition-colors text-left"
+                      className={`w-full flex items-center gap-2.5 px-4 py-2 text-xs sm:text-sm transition-colors text-left cursor-pointer ${
+                        isMini ? 'text-[#4b3953] hover:text-[#d81b76] hover:bg-pink-50' : 'text-neutral-300 hover:text-white hover:bg-white/[0.05]'
+                      }`}
                     >
-                      <Wallet className="w-4 h-4 text-emerald-400" />
-                      <span>Wallet</span>
+                      <Wallet className={`w-4 h-4 ${pt.accentText}`} />
+                      <span>{t.menuWallet}</span>
                     </button>
 
                     <button
+                      type="button"
                       onClick={() => {
                         soundFX.playClick();
                         setActiveTab('subscription');
                         setIsUserMenuOpen(false);
                       }}
-                      className="w-full flex items-center gap-2.5 px-4 py-2 text-xs sm:text-sm text-slate-300 hover:text-white hover:bg-[#0e1d32] transition-colors text-left"
+                      className={`w-full flex items-center gap-2.5 px-4 py-2 text-xs sm:text-sm transition-colors text-left cursor-pointer ${
+                        isMini ? 'text-[#4b3953] hover:text-[#d81b76] hover:bg-pink-50' : 'text-neutral-300 hover:text-white hover:bg-white/[0.05]'
+                      }`}
                     >
-                      <CreditCard className="w-4 h-4 text-purple-400" />
-                      <span>Subscriptions &amp; Plans</span>
+                      <CreditCard className={`w-4 h-4 ${isMini ? 'text-[#8a7594]' : 'text-neutral-400'}`} />
+                      <span>{t.menuPlans}</span>
                     </button>
 
                     <button
+                      type="button"
                       onClick={toggleTheme}
-                      className="w-full flex items-center gap-2.5 px-4 py-2 text-xs sm:text-sm text-slate-300 hover:text-white hover:bg-[#0e1d32] transition-colors text-left"
+                      className={`w-full flex items-center gap-2.5 px-4 py-2 text-xs sm:text-sm transition-colors text-left cursor-pointer ${
+                        isMini ? 'text-[#4b3953] hover:text-[#d81b76] hover:bg-pink-50' : 'text-neutral-300 hover:text-white hover:bg-white/[0.05]'
+                      }`}
                     >
                       {theme === 'dark' ? (
                         <>
-                          <Sun className="w-4 h-4 text-amber-400" />
-                          <span>Light Theme</span>
+                          <Sun className="w-4 h-4 text-amber-500" />
+                          <span>{t.menuLightTheme}</span>
                         </>
                       ) : (
                         <>
-                          <Moon className="w-4 h-4 text-cyan-400" />
-                          <span>Dark Theme</span>
+                          <Moon className={`w-4 h-4 ${isMini ? 'text-[#8a7594]' : 'text-neutral-300'}`} />
+                          <span>{t.menuDarkTheme}</span>
                         </>
                       )}
                     </button>
@@ -353,15 +408,16 @@ export const Header: React.FC = () => {
 
                   <div className="pt-1.5">
                     <button
+                      type="button"
                       onClick={() => {
                         soundFX.playClick();
                         setIsUserMenuOpen(false);
                         logout();
                       }}
-                      className="w-full flex items-center gap-2.5 px-4 py-2 text-xs sm:text-sm text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors text-left font-bold"
+                      className="w-full flex items-center gap-2.5 px-4 py-2 text-xs sm:text-sm text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors text-left font-medium cursor-pointer"
                     >
                       <LogOut className="w-4 h-4" />
-                      <span>Sign out</span>
+                      <span>{t.menuSignOut}</span>
                     </button>
                   </div>
                 </motion.div>

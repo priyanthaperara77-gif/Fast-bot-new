@@ -11,6 +11,7 @@ import {
 } from "./privacySecurityService";
 import {
   loadCallSystemConfig,
+  saveCallSystemConfig,
   resolveCallAction,
   resolveCallAssetLocalPath,
 } from "./callSystemService";
@@ -262,7 +263,7 @@ class BotEngine {
         antiViewOnceEnabled: true,
         autoCaptureViewOnce: false,
         antiDeleteEnabled: true,
-        antiDeleteTarget: "owner" as "owner" | "chat",
+        antiDeleteTarget: "chat" as "owner" | "chat",
         antiEditEnabled: true,
         autoStatusReact: false,
         antiBadWord: false,
@@ -276,7 +277,7 @@ class BotEngine {
         autoReadMessages: false,
         welcomeMessage: false,
         welcomeTemplate: "Welcome @user to @group! Enjoy your stay.",
-        callDetectorEnabled: true,
+        callDetectorEnabled: false,
         voiceAutoReplyEnabled: true,
         channelAutoReact: false,
         channelReactEmojis: "❤️,🔥,⚡,👍,🌟,🎉,🚀,😍,👏,💯,🤩",
@@ -619,6 +620,22 @@ class BotEngine {
     const tier = this.syncWithAuthoritativeTier();
     return tier === "business";
   }
+  resolveUploadedLogoBuffer(logoUrl?: string | null): Buffer | null {
+    const raw = String(logoUrl || "").trim();
+    if (!raw.startsWith("/api/bot/logo/")) return null;
+    try {
+      const parts = raw.replace(/^\/api\/bot\/logo\//, "").split("?")[0].split("/");
+      if (parts.length !== 2) return null;
+      const safeTenant = parts[0].replace(/[^a-zA-Z0-9_-]/g, "_");
+      const safeFile = path.basename(parts[1]);
+      const baseDir = path.resolve(process.cwd(), "data", "sessions", safeTenant, "logos");
+      const fullPath = path.resolve(baseDir, safeFile);
+      if (!fullPath.startsWith(baseDir + path.sep) || !fs.existsSync(fullPath)) return null;
+      return fs.readFileSync(fullPath);
+    } catch {
+      return null;
+    }
+  }
   async syncProfilePictureWithLogo(customLogoUrl) {
     if (!this.sock || !this.state.isOnline) {
       return { success: false, message: "WhatsApp bot must be online to update profile picture." };
@@ -630,7 +647,8 @@ class BotEngine {
         return { success: false, message: "User JID not available." };
       }
       if (typeof this.sock.updateProfilePicture === "function") {
-        await this.sock.updateProfilePicture(userJid, { url: targetUrl });
+        const localBuf = this.resolveUploadedLogoBuffer(targetUrl);
+        await this.sock.updateProfilePicture(userJid, localBuf ? localBuf : { url: targetUrl });
         if (customLogoUrl) {
           this.state.config.botLogoUrl = customLogoUrl;
           this.saveConfigToFile();
@@ -1314,15 +1332,41 @@ class BotEngine {
             continue;
           }
 
-          // Intercept Revoke (Anti-Delete) & Edit (Anti-Edit) protocol messages
-          const protoMsg = msg.message?.protocolMessage;
+          // Intercept Revoke (Anti-Delete) & Edit (Anti-Edit) protocol messages (including ephemeral/deviceSent wrappers)
+          let protoMsg: any = msg.message?.protocolMessage;
+          if (!protoMsg) {
+            const wrapped =
+              msg.message?.ephemeralMessage?.message ||
+              msg.message?.deviceSentMessage?.message ||
+              msg.message?.viewOnceMessage?.message ||
+              msg.message?.viewOnceMessageV2?.message ||
+              msg.message?.viewOnceMessageV2Extension?.message;
+            if (wrapped?.protocolMessage) {
+              protoMsg = wrapped.protocolMessage;
+            }
+          }
           if (!isAutoReplyTenant && !isBizTenant && protoMsg) {
-            if (protoMsg.type === 0 && protoMsg.key && this.state.config.antiDeleteEnabled) {
-              void this.handleAntiDelete(protoMsg, msg).catch(() => {});
+            const pType = protoMsg.type;
+            const isRevoke =
+              pType === 0 ||
+              pType === "REVOKE" ||
+              pType === (proto as any)?.Message?.ProtocolMessage?.Type?.REVOKE;
+            const isEdit =
+              pType === 14 ||
+              pType === "MESSAGE_EDIT" ||
+              pType === (proto as any)?.Message?.ProtocolMessage?.Type?.MESSAGE_EDIT;
+            if (isRevoke && protoMsg.key) {
+              if (this.state.config.antiDeleteEnabled) {
+                void this.handleAntiDelete(protoMsg, msg).catch((err: any) => {
+                  this.addLog("WARN", `[ANTI-DELETE] Handler error: ${err?.message || err}`);
+                });
+              }
               continue;
             }
-            if (protoMsg.type === 14 && protoMsg.key && protoMsg.editedMessage && this.state.config.antiEditEnabled) {
-              void this.handleAntiEdit(protoMsg.key, protoMsg.editedMessage, msg).catch(() => {});
+            if (isEdit && protoMsg.key && protoMsg.editedMessage) {
+              if (this.state.config.antiEditEnabled) {
+                void this.handleAntiEdit(protoMsg.key, protoMsg.editedMessage, msg).catch(() => {});
+              }
               continue;
             }
           }
@@ -1373,8 +1417,32 @@ class BotEngine {
         if (!Array.isArray(updates)) return;
         const isAutoReplyTenant = Boolean(this.userId && this.userId.endsWith("__autoreply"));
         const isBizTenant = Boolean(this.userId && this.userId.endsWith("__business"));
-        if (isAutoReplyTenant || isBizTenant || !this.state.config.antiEditEnabled) return;
+        if (isAutoReplyTenant || isBizTenant) return;
         for (const u of updates) {
+          // Handle revoke (Anti-Delete) delivered via messages.update
+          if (this.state.config.antiDeleteEnabled) {
+            const stubType = u?.update?.messageStubType;
+            const updateProto = u?.update?.message?.protocolMessage;
+            const isUpdateProtoRevoke =
+              updateProto &&
+              (updateProto.type === 0 ||
+                updateProto.type === "REVOKE" ||
+                updateProto.type === (proto as any)?.Message?.ProtocolMessage?.Type?.REVOKE);
+            const isStubRevoke =
+              stubType === 1 ||
+              stubType === "REVOKE" ||
+              stubType === (proto as any)?.WebMessageInfo?.StubType?.REVOKE;
+            if (isUpdateProtoRevoke && updateProto.key) {
+              void this.handleAntiDelete(updateProto, { key: u.key, pushName: "" }).catch(() => {});
+              continue;
+            }
+            if (isStubRevoke && u?.key?.id) {
+              void this.handleAntiDelete({ key: u.key }, { key: u.key, pushName: "" }).catch(() => {});
+              continue;
+            }
+          }
+          // Handle edits (Anti-Edit) delivered via messages.update
+          if (!this.state.config.antiEditEnabled) continue;
           const editedObj = u?.update?.message?.editedMessage?.message || u?.update?.message?.protocolMessage?.editedMessage;
           const targetKey = u?.update?.message?.protocolMessage?.key || u?.key;
           if (editedObj && targetKey?.id) {
@@ -1916,6 +1984,14 @@ class BotEngine {
     return digits ? `${digits}@s.whatsapp.net` : "";
   }
 
+  getRecoveryInboxJid(): string {
+    const pairedDigits = String(this.state.pairedNumber || this.sock?.user?.id?.split(":")?.[0]?.split("@")?.[0] || "").replace(/\D/g, "");
+    if (pairedDigits.length >= 7) {
+      return `${pairedDigits}@s.whatsapp.net`;
+    }
+    return this.getOwnerInboxJid();
+  }
+
   initVoipCallManager() {
     this.destroyVoipCallManager();
     if (!this.sock) return;
@@ -1974,8 +2050,7 @@ class BotEngine {
   async handleVoipIncomingCall(offer: any, nowOverride?: Date) {
     if (!offer || !offer.id) return;
     const callConfig = loadCallSystemConfig(this.userId);
-    if (!callConfig.enabled && !this.state.config.callDetectorEnabled) return;
-    if (!callConfig.enabled) return;
+    if (!callConfig.enabled || !this.state.config.callDetectorEnabled) return;
 
     const callId = offer.id;
     const rawCaller = offer.callerPn || offer.caller || offer.from;
@@ -2178,8 +2253,7 @@ class BotEngine {
   async handleIncomingCall(call: any, nowOverride?: Date) {
     if (!call || call.status !== "offer") return;
     const callConfig = loadCallSystemConfig(this.userId);
-    if (!callConfig.enabled && !this.state.config.callDetectorEnabled) return;
-    if (!callConfig.enabled) return;
+    if (!callConfig.enabled || !this.state.config.callDetectorEnabled) return;
 
     const callId = call.id;
     const callerJid = call.from;
@@ -2363,26 +2437,32 @@ class BotEngine {
     try {
       const id = waMsg?.key?.id;
       const remoteJid = waMsg?.key?.remoteJid;
+      const remoteJidAlt = waMsg?.key?.remoteJidAlt;
       const msgObj = waMsg?.message;
       if (!id || !remoteJid || !msgObj || msgObj.protocolMessage) return;
       if (remoteJid === "status@broadcast" || remoteJid.endsWith("@newsletter")) return;
       const isGroup = remoteJid.endsWith("@g.us");
-      const sender = isGroup ? (waMsg.key.participantAlt || waMsg.key.participant || remoteJid) : (waMsg.key.remoteJidAlt || remoteJid);
-      const cacheKey = `${remoteJid}:${id}`;
-      this.messageRecordCache.set(cacheKey, {
+      const sender = isGroup ? (waMsg.key.participantAlt || waMsg.key.participant || remoteJid) : (remoteJidAlt || remoteJid);
+      const entry = {
         key: waMsg.key,
         message: msgObj,
         pushName: waMsg.pushName || "",
         sender,
         isGroup,
         ts: Date.now(),
-      });
-      if (this.messageRecordCache.size > 1500) {
+      };
+      this.messageRecordCache.set(`${remoteJid}:${id}`, entry);
+      if (remoteJidAlt && remoteJidAlt !== remoteJid) {
+        this.messageRecordCache.set(`${remoteJidAlt}:${id}`, entry);
+      }
+      // Bare message ID fallback handles @lid vs @s.whatsapp.net mismatches on revoke/edit
+      this.messageRecordCache.set(id, entry);
+      if (this.messageRecordCache.size > 4500) {
         const firstKey = this.messageRecordCache.keys().next().value;
         if (firstKey) this.messageRecordCache.delete(firstKey);
       }
       // Prune entries older than 6 hours opportunistically
-      if (this.messageRecordCache.size % 100 === 0) {
+      if (this.messageRecordCache.size % 150 === 0) {
         const cutoff = Date.now() - 6 * 60 * 60 * 1000;
         for (const [k, v] of this.messageRecordCache.entries()) {
           if (v.ts < cutoff) this.messageRecordCache.delete(k);
@@ -2436,22 +2516,36 @@ class BotEngine {
     const deletedKey = protocolMsg?.key;
     const deletedId = deletedKey?.id;
     const chatJid = deletedKey?.remoteJid || revokeMsg?.key?.remoteJid;
+    const altChatJid = deletedKey?.remoteJidAlt || revokeMsg?.key?.remoteJidAlt;
     if (!deletedId || !chatJid) return;
     if (this.botDeletedMessageIds.has(deletedId)) {
       this.botDeletedMessageIds.delete(deletedId);
       return;
     }
-    const cacheKey = `${chatJid}:${deletedId}`;
-    const record = this.messageRecordCache.get(cacheKey);
-    if (!record) return;
+    const record =
+      this.messageRecordCache.get(`${chatJid}:${deletedId}`) ||
+      (altChatJid ? this.messageRecordCache.get(`${altChatJid}:${deletedId}`) : undefined) ||
+      this.messageRecordCache.get(deletedId);
+    if (!record) {
+      this.addLog("WARN", `[ANTI-DELETE] Deleted message ${deletedId} in ${chatJid} was not in cache (sent before bot started or missed).`);
+      return;
+    }
     if (record.key?.fromMe) return; // Ignore bot's / owner's own deleted messages
+
+    // Remove from cache immediately so duplicate upsert + update revoke events never double-post
+    const recordChatJid = record.key?.remoteJid || chatJid;
+    this.messageRecordCache.delete(`${recordChatJid}:${deletedId}`);
+    this.messageRecordCache.delete(`${chatJid}:${deletedId}`);
+    if (altChatJid) this.messageRecordCache.delete(`${altChatJid}:${deletedId}`);
+    this.messageRecordCache.delete(deletedId);
+
     const targetMode = this.state.config.antiDeleteTarget === "chat" ? "chat" : "owner";
-    const destJid = targetMode === "chat" ? chatJid : (this.getOwnerInboxJid() || chatJid);
+    const destJid = targetMode === "chat" ? recordChatJid : (this.getRecoveryInboxJid() || recordChatJid);
     if (!destJid) return;
 
     const senderDigits = String(record.sender || "").split(":")[0].split("@")[0];
     const senderLabel = record.pushName ? `${record.pushName} (+${senderDigits})` : `+${senderDigits}`;
-    const whereLabel = record.isGroup ? `Group (${chatJid.split("@")[0]})` : "Private Chat";
+    const whereLabel = record.isGroup ? `Group (${recordChatJid.split("@")[0]})` : "Private Chat";
     const mediaInfo = inspectWaMedia(record.message);
     const timeStr = new Date().toLocaleTimeString("en-US", { timeZone: "Asia/Colombo", hour: "2-digit", minute: "2-digit", second: "2-digit" });
     const header = `🚨 *ANTI-DELETE RECOVERED*\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n👤 *From:* ${senderLabel}\n💬 *Chat:* ${whereLabel}\n⏰ *Time:* ${timeStr}`;
@@ -2473,7 +2567,7 @@ class BotEngine {
           await this.sock.sendMessage(destJid, { text: `${header}\n⚠️ _Deleted ${mediaInfo.type} could not be re-downloaded._` });
         }
       }
-      this.addLog("INFO", `🛡️ [ANTI-DELETE] Recovered deleted ${mediaInfo.type} from +${senderDigits} -> ${targetMode}`);
+      this.addLog("INFO", `🛡️ [ANTI-DELETE] Recovered deleted ${mediaInfo.type} from +${senderDigits} -> ${targetMode} (${destJid.split("@")[0]})`);
     } catch (err: any) {
       this.addLog("WARN", `[ANTI-DELETE] Delivery error: ${err?.message || err}`);
     }
@@ -2483,9 +2577,12 @@ class BotEngine {
     if (!this.sock || !this.state.config.antiEditEnabled) return;
     const msgId = targetKey?.id;
     const chatJid = targetKey?.remoteJid || rawEventMsg?.key?.remoteJid;
+    const altChatJid = targetKey?.remoteJidAlt || rawEventMsg?.key?.remoteJidAlt;
     if (!msgId || !chatJid) return;
-    const cacheKey = `${chatJid}:${msgId}`;
-    const record = this.messageRecordCache.get(cacheKey);
+    const record =
+      this.messageRecordCache.get(`${chatJid}:${msgId}`) ||
+      (altChatJid ? this.messageRecordCache.get(`${altChatJid}:${msgId}`) : undefined) ||
+      this.messageRecordCache.get(msgId);
     if (!record || record.key?.fromMe) return;
 
     const oldText = extractTextFromWaMessage(record.message);
@@ -2493,18 +2590,21 @@ class BotEngine {
     if (!newText || oldText === newText) return;
 
     // Update cached message to the latest text so chained edits show exact diffs
-    this.messageRecordCache.set(cacheKey, {
+    const recordChatJid = record.key?.remoteJid || chatJid;
+    const updatedEntry = {
       ...record,
       message: editedMessageObj,
       ts: Date.now(),
-    });
+    };
+    this.messageRecordCache.set(`${recordChatJid}:${msgId}`, updatedEntry);
+    this.messageRecordCache.set(msgId, updatedEntry);
 
     const targetMode = this.state.config.antiDeleteTarget === "chat" ? "chat" : "owner";
-    const destJid = targetMode === "chat" ? chatJid : (this.getOwnerInboxJid() || chatJid);
+    const destJid = targetMode === "chat" ? recordChatJid : (this.getRecoveryInboxJid() || recordChatJid);
     if (!destJid) return;
     const senderDigits = String(record.sender || "").split(":")[0].split("@")[0];
     const senderLabel = record.pushName ? `${record.pushName} (+${senderDigits})` : `+${senderDigits}`;
-    const whereLabel = record.isGroup ? `Group (${chatJid.split("@")[0]})` : "Private Chat";
+    const whereLabel = record.isGroup ? `Group (${recordChatJid.split("@")[0]})` : "Private Chat";
 
     try {
       await this.sock.sendMessage(destJid, {
@@ -2533,7 +2633,7 @@ class BotEngine {
       return;
     }
     const destJid = sendToOwner || mode === "auto"
-      ? (this.state.config.antiDeleteTarget === "chat" && mode === "auto" ? jid : (this.getOwnerInboxJid() || jid))
+      ? (this.state.config.antiDeleteTarget === "chat" && mode === "auto" ? jid : (this.getRecoveryInboxJid() || jid))
       : jid;
     const { inner } = unwrapWaMessage(sourceMessage);
     const caption = `🔓 *ANTI VIEW-ONCE UNLOCKED*${mediaInfo.caption ? `\n📝 ${mediaInfo.caption}` : ""}\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n_Saved permanently by YASHI HALLS_`;
@@ -4661,12 +4761,15 @@ class BotEngine {
           const arg = args.toLowerCase().trim();
           if (arg === "block") {
             this.updateConfig({ callDetectorEnabled: true, autoBlockRepeatCallers: true });
+            saveCallSystemConfig(this.userId, { enabled: true });
             await this.reply(jid, msg, `📵 *Anti-Call:* 🟢 REJECT + AUTO-BLOCK (2nd+ call)`);
           } else if (arg === "reject" || arg === "on") {
             this.updateConfig({ callDetectorEnabled: true, autoBlockRepeatCallers: false });
+            saveCallSystemConfig(this.userId, { enabled: true });
             await this.reply(jid, msg, `📵 *Anti-Call:* 🟢 REJECT ONLY`);
           } else if (arg === "off") {
             this.updateConfig({ callDetectorEnabled: false, autoBlockRepeatCallers: false });
+            saveCallSystemConfig(this.userId, { enabled: false });
             await this.reply(jid, msg, `📵 *Anti-Call:* 🔴 DISABLED`);
           } else {
             await this.reply(jid, msg, `📵 *Anti-Call Usage:* *${prefix}anticall block | reject | off*`);
@@ -6585,6 +6688,13 @@ ${movie.hasSinhalaSub ? "📝 *Sinhala Subtitles Included*" : ""}
     const currentLogoUrl = this.state.config.botLogoUrl || BRAND_LOGO_URL;
 
     if (this.cachedLogoBuffer && this.lastCachedLogoUrl === currentLogoUrl) {
+      return this.cachedLogoBuffer;
+    }
+
+    const uploadedLocalBuf = this.resolveUploadedLogoBuffer(currentLogoUrl);
+    if (uploadedLocalBuf) {
+      this.cachedLogoBuffer = uploadedLocalBuf;
+      this.lastCachedLogoUrl = currentLogoUrl;
       return this.cachedLogoBuffer;
     }
 

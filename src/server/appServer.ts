@@ -1043,10 +1043,90 @@ async function startServer() {
         configUpdates.antiLink = false;
       }
 
+      if (configUpdates.callDetectorEnabled !== undefined) {
+        saveCallSystemConfig(tenantId, { enabled: Boolean(configUpdates.callDetectorEnabled) });
+      }
+
       const updated = engine.updateConfig(configUpdates);
       res.json({ success: true, data: updated });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to update config' });
+    }
+  });
+
+  // --- BOT LOGO DIRECT IMAGE UPLOAD (isolated per tenant) ---
+  app.post('/api/bot/upload-logo', requireAuthenticatedUser, (req: Request, res: Response) => {
+    try {
+      const tenantId = resolveScopedUserId(req, 'primary');
+      const safeTenant = String(tenantId || 'primary').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const { base64Data, originalName } = req.body || {};
+      if (!base64Data || typeof base64Data !== 'string') {
+        return res.status(400).json({ success: false, message: 'Image data is required.' });
+      }
+      const match = base64Data.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i);
+      if (!match) {
+        return res.status(400).json({ success: false, message: 'Only PNG, JPG, WEBP, or GIF images are allowed.' });
+      }
+      const mime = match[1].toLowerCase();
+      const rawBuffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+      if (!rawBuffer.length) {
+        return res.status(400).json({ success: false, message: 'Uploaded image file is empty.' });
+      }
+      if (rawBuffer.length > 4 * 1024 * 1024) {
+        return res.status(400).json({ success: false, message: 'Logo image must be smaller than 4 MB.' });
+      }
+      const extMap: Record<string, string> = {
+        'image/png': '.png',
+        'image/jpeg': '.jpg',
+        'image/jpg': '.jpg',
+        'image/webp': '.webp',
+        'image/gif': '.gif',
+      };
+      const ext = extMap[mime] || path.extname(String(originalName || '')).toLowerCase() || '.png';
+      const logoDir = path.resolve(process.cwd(), 'data', 'sessions', safeTenant, 'logos');
+      fs.mkdirSync(logoDir, { recursive: true });
+      // Remove previous uploaded logos in this tenant folder so disk stays clean
+      try {
+        for (const existing of fs.readdirSync(logoDir)) {
+          if (existing.startsWith('logo_')) {
+            fs.unlinkSync(path.join(logoDir, existing));
+          }
+        }
+      } catch {}
+      const filename = `logo_${Date.now()}${ext}`;
+      const fullPath = path.join(logoDir, filename);
+      fs.writeFileSync(fullPath, rawBuffer);
+      const logoUrl = `/api/bot/logo/${safeTenant}/${filename}`;
+      const engine = getEngineForReq(req);
+      const updated = engine.updateConfig({ botLogoUrl: logoUrl });
+      res.json({ success: true, logoUrl, data: updated });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to upload logo' });
+    }
+  });
+
+  app.get('/api/bot/logo/:tenant/:filename', (req: Request, res: Response) => {
+    try {
+      const safeTenant = String(req.params.tenant || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeFile = path.basename(String(req.params.filename || ''));
+      const baseDir = path.resolve(process.cwd(), 'data', 'sessions', safeTenant, 'logos');
+      const fullPath = path.resolve(baseDir, safeFile);
+      if (!fullPath.startsWith(baseDir + path.sep) || !fs.existsSync(fullPath)) {
+        return res.status(404).send('Logo not found');
+      }
+      const ext = path.extname(safeFile).toLowerCase();
+      const mimeMap: Record<string, string> = {
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.webp': 'image/webp',
+        '.gif': 'image/gif',
+      };
+      res.setHeader('Content-Type', mimeMap[ext] || 'image/png');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.sendFile(fullPath);
+    } catch {
+      res.status(404).send('Logo not found');
     }
   });
 

@@ -77,36 +77,38 @@ export const BillingModal: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* MINI */}
           <div
-            className={`p-5 rounded-2xl border ${
-              activePlan === 'mini' ? 'border-emerald-500/60 bg-[#0D1725]' : 'border-white/10 bg-[#0A111D]'
+            className={`p-5 rounded-2xl border bg-white ${
+              activePlan === 'mini'
+                ? 'border-pink-400 shadow-[0_8px_28px_rgba(216,27,118,0.12)]'
+                : 'border-pink-200/80'
             } flex flex-col justify-between space-y-4`}
           >
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-sm text-white flex items-center gap-1.5">
-                  <Bot className="w-4 h-4 text-emerald-400" />
+                <span className="font-bold text-sm text-[#241428] flex items-center gap-1.5">
+                  <Bot className="w-4 h-4 text-[#d81b76]" />
                   <span>MINI</span>
                 </span>
-                <span className="text-xs font-mono font-bold text-emerald-400">Free Forever</span>
+                <span className="text-xs font-mono font-bold text-[#d81b76]">Free Forever</span>
               </div>
-              <div className="text-xl font-bold font-mono tabular-nums text-white">LKR 0 / mo</div>
-              <div className="space-y-2 text-xs text-slate-300 pt-2 border-t border-white/10">
+              <div className="text-xl font-bold font-mono tabular-nums text-[#241428]">LKR 0 / mo</div>
+              <div className="space-y-2 text-xs text-[#4b3953] pt-2 border-t border-pink-100">
                 <div className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <Check className="w-3.5 h-3.5 text-[#d81b76] shrink-0" />
                   <span>1 Bot Slot · Basic Dashboard</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <Check className="w-3.5 h-3.5 text-[#d81b76] shrink-0" />
                   <span>50 Media &amp; 100 AI / Day</span>
                 </div>
-                <div className="flex items-center gap-2 text-slate-500">
+                <div className="flex items-center gap-2 text-[#8a7594]">
                   <Lock className="w-3.5 h-3.5 shrink-0" />
                   <span>No Anti-Link / Anti-Spam</span>
                 </div>
               </div>
             </div>
 
-            <div className="py-2.5 rounded-xl border border-white/10 text-center text-xs font-semibold text-slate-400">
+            <div className="py-2.5 rounded-xl border border-pink-200 bg-pink-50/70 text-center text-xs font-semibold text-[#c01868]">
               {activePlan === 'mini' ? 'Active Plan' : 'Free Default Tier'}
             </div>
           </div>

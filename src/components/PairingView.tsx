@@ -694,11 +694,14 @@ export const PairingView: React.FC = () => {
               (e.target as HTMLElement).style.display = 'none';
             }}
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex flex-col justify-end p-4">
+          <div
+            data-preserve-dark="true"
+            className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex flex-col justify-end p-4"
+          >
             <div className="font-bold text-white text-sm">
               Official YASHI HALLS PRO Multi-Device Engine
             </div>
-            <div className="text-xs text-slate-300">
+            <div className="text-xs text-slate-200">
               Fastest 24/7 uptime bot with YASHI HALLS AI intelligence
             </div>
           </div>

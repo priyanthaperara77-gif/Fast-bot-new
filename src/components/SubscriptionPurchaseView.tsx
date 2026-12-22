@@ -455,43 +455,43 @@ export const SubscriptionPurchaseView: React.FC<SubscriptionPurchaseViewProps> =
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* MINI */}
         <div
-          className={`rounded-2xl border p-5 flex flex-col justify-between space-y-5 ${surfaceBg} ${
-            currentPlan === 'mini' ? 'border-emerald-500/50' : borderHairline
+          className={`rounded-2xl border p-5 flex flex-col justify-between space-y-5 bg-white shadow-[0_8px_28px_rgba(216,27,118,0.08)] ${
+            currentPlan === 'mini' ? 'border-pink-400' : 'border-pink-200'
           }`}
         >
           <div className="space-y-3">
-            <div className="text-xs text-slate-400 flex items-center justify-between">
+            <div className="text-xs text-[#705b78] flex items-center justify-between">
               <span>Starter Workspace</span>
-              <span className="font-mono">Free Forever</span>
+              <span className="font-mono font-semibold text-[#d81b76]">Free Forever</span>
             </div>
-            <h3 className="text-lg font-bold text-white flex items-center gap-2">
-              <Zap className="w-4 h-4 text-emerald-400 shrink-0" />
+            <h3 className="text-lg font-bold text-[#241428] flex items-center gap-2">
+              <Zap className="w-4 h-4 text-[#d81b76] shrink-0" />
               <span>MINI</span>
             </h3>
-            <div className="text-2xl font-bold font-mono tabular-nums text-white">
-              LKR 0 <span className="text-xs font-normal text-slate-400">/ month</span>
+            <div className="text-2xl font-bold font-mono tabular-nums text-[#241428]">
+              LKR 0 <span className="text-xs font-normal text-[#705b78]">/ month</span>
             </div>
-            <ul className="space-y-2 text-xs text-slate-300 pt-2 border-t border-white/10">
+            <ul className="space-y-2 text-xs text-[#4b3953] pt-2 border-t border-pink-100">
               <li className="flex items-center gap-2">
-                <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <Check className="w-3.5 h-3.5 text-[#d81b76] shrink-0" />
                 <span>1 WhatsApp Bot Slot</span>
               </li>
               <li className="flex items-center gap-2">
-                <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <Check className="w-3.5 h-3.5 text-[#d81b76] shrink-0" />
                 <span>50 Media &amp; 100 AI Requests / Day</span>
               </li>
               <li className="flex items-center gap-2">
-                <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <Check className="w-3.5 h-3.5 text-[#d81b76] shrink-0" />
                 <span>Basic Dashboard &amp; Pairing Tools</span>
               </li>
-              <li className="flex items-center gap-2 text-slate-500">
+              <li className="flex items-center gap-2 text-[#8a7594]">
                 <Lock className="w-3.5 h-3.5 shrink-0" />
                 <span>No Anti-Link / Anti-Spam Guard</span>
               </li>
             </ul>
           </div>
 
-          <div className="py-2.5 px-4 rounded-xl border border-white/10 text-center text-xs font-semibold text-slate-400">
+          <div className="py-2.5 px-4 rounded-xl border border-pink-200 bg-pink-50/70 text-center text-xs font-semibold text-[#c01868]">
             {currentPlan === 'mini' ? 'Current Default Plan' : 'Fallback After Expiry'}
           </div>
         </div>

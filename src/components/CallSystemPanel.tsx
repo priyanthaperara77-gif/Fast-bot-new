@@ -92,10 +92,10 @@ interface Props {
 }
 
 const DEFAULT_CONFIG: CallSystemConfig = {
-  enabled: true,
-  voiceAction: 'decline',
-  videoAction: 'decline',
-  groupAction: 'decline',
+  enabled: false,
+  voiceAction: 'ring',
+  videoAction: 'ring',
+  groupAction: 'ring',
   notifyOwner: true,
   loopCount: 1,
   voiceAnswerFile: null,

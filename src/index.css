@@ -1,1 +1,231 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Sinhala", "Noto Sans Tamil", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background: #fdebf3;
+    color: #241428;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background: linear-gradient(180deg, #fdebf3 0%, #f8effc 50%, #ebe6ff 100%);
+    color: #241428;
+    overflow-x: hidden;
+    letter-spacing: 0.005em;
+  }
+
+  html.light,
+  html.light body {
+    background: linear-gradient(180deg, #fdebf3 0%, #f8effc 50%, #ebe6ff 100%);
+    color: #241428;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(216, 27, 118, 0.24);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(192, 38, 211, 0.45);
+}
+
+/* Clean focus rings */
+:focus-visible {
+  outline: 2px solid #d81b76;
+  outline-offset: 2px;
+}
+
+/* Comprehensive pastel blush-pink, crisp white & lavender theme for MINI plan shell */
+[data-plan-shell="mini"] main :is(
+  [class*="bg-[#0"],
+  [class*="bg-[#1"],
+  [class*="bg-[#20"],
+  [class*="bg-[#22"],
+  [class*="bg-[#24"],
+  [class*="bg-slate-9"],
+  [class*="bg-gray-9"],
+  [class*="bg-zinc-9"],
+  [class*="bg-neutral-9"]
+):not([class*="bg-[#00F0FF"]):not([class*="bg-[#00D2FF"]):not([data-preserve-dark]):not([data-preserve-dark] *):not(pre):not(pre *):not([class*="bg-gradient-to-t"]):not([class*="from-black"]) {
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  background-image: none !important;
+  box-shadow: 0 6px 24px rgba(192, 38, 211, 0.06);
+}
+
+/* Soft rose-tinted subtle containers */
+[data-plan-shell="mini"] main :is(
+  [class*="bg-white/[0.0"],
+  [class*="bg-slate-800/"],
+  [class*="bg-cyan-950"],
+  [class*="bg-cyan-900"],
+  [class*="bg-purple-950"],
+  [class*="bg-indigo-950"],
+  [class*="bg-amber-950"]
+):not([data-preserve-dark]):not([data-preserve-dark] *) {
+  background-color: rgba(253, 242, 248, 0.92) !important;
+}
+
+/* Harmonize borders to delicate blush-pink */
+[data-plan-shell="mini"] main :is(
+  [class*="border-white/"],
+  [class*="border-[#1"],
+  [class*="border-[#2"],
+  [class*="border-[#3"],
+  [class*="border-slate-7"],
+  [class*="border-slate-8"],
+  [class*="border-slate-9"],
+  [class*="border-cyan-5"],
+  [class*="border-cyan-4"]
+):not([data-preserve-dark]):not([data-preserve-dark] *) {
+  border-color: rgba(244, 114, 182, 0.30) !important;
+}
+
+[data-plan-shell="mini"] main .divide-white\/\[0\.08\] > :not(:first-child),
+[data-plan-shell="mini"] main .divide-white\/\[0\.06\] > :not(:first-child) {
+  border-color: rgba(244, 114, 182, 0.22);
+}
+
+/* Switch neon cyan solid buttons to blush-pink -> orchid-violet gradient */
+[data-plan-shell="mini"] main :is(button, a):is(
+  [class*="bg-cyan-500"]:not([class*="bg-cyan-500/"]),
+  [class*="bg-cyan-400"]:not([class*="bg-cyan-400/"]),
+  [class*="bg-[#00F0FF]"],
+  [class*="from-[#00F0FF]"],
+  [class*="from-cyan-"]
+) {
+  background-image: linear-gradient(90deg, #ec4899 0%, #c026d3 55%, #9333ea 100%) !important;
+  background-color: #db2777 !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  box-shadow: 0 8px 20px rgba(192, 38, 211, 0.24) !important;
+}
+
+[data-plan-shell="mini"] main :is(button, a):is(
+  [class*="bg-cyan-500"]:not([class*="bg-cyan-500/"]),
+  [class*="bg-cyan-400"]:not([class*="bg-cyan-400/"]),
+  [class*="bg-[#00F0FF]"],
+  [class*="from-[#00F0FF]"],
+  [class*="from-cyan-"]
+) * {
+  color: #ffffff !important;
+}
+
+/* Soft tinted cyan icon chips -> soft pink chips */
+[data-plan-shell="mini"] main :is([class*="bg-cyan-500/"], [class*="bg-cyan-400/"]) {
+  background-color: rgba(252, 231, 243, 0.9) !important;
+}
+
+/* Switch neon cyan text -> rose-magenta */
+[data-plan-shell="mini"] main :is(
+  .text-cyan-400,
+  .text-cyan-300,
+  .text-cyan-200,
+  [class*="text-[#00F0FF]"],
+  .text-fuchsia-300
+):not([data-preserve-dark]):not([data-preserve-dark] *) {
+  color: #d81b76 !important;
+}
+
+/* Switch light text inside MINI shell cards/headings to deep plum ink, while protecting solid buttons & photo overlays */
+[data-plan-shell="mini"] main :is(h1, h2, h3, h4, p, span, div, dt, dd, label, li, a, button):not([class*="bg-gradient-to-r"]):not([class*="bg-emerald-500"]):not([class*="bg-pink-500"]):not([class*="bg-purple-500"]):not([class*="bg-violet-500"]):not([class*="bg-indigo-500"]):not([class*="bg-rose-500"]):not([class*="bg-amber-500"]):not([class*="bg-cyan-500"]):not([class*="bg-cyan-400"]):not([class*="bg-blue-500"]):not([class*="bg-red-500"]):not([class*="bg-fuchsia-500"]):not([class*="from-[#00F0FF]"]):not([data-preserve-dark]):not([data-preserve-dark] *).text-white,
+[data-plan-shell="mini"] main .text-white\/95:not([data-preserve-dark] *),
+[data-plan-shell="mini"] main .text-slate-100:not([data-preserve-dark] *),
+[data-plan-shell="mini"] main .text-neutral-100:not([data-preserve-dark] *) {
+  color: #241428;
+}
+
+/* Keep white text on solid accent/gradient buttons & photo overlays */
+[data-plan-shell="mini"] main [data-preserve-dark] .text-white,
+[data-plan-shell="mini"] main [data-preserve-dark] .text-slate-200,
+[data-plan-shell="mini"] main [data-preserve-dark] .text-slate-300 {
+  color: #ffffff !important;
+}
+
+[data-plan-shell="mini"] main :is(button, a)[class*="bg-gradient-to-r"],
+[data-plan-shell="mini"] main :is(button, a)[class*="bg-gradient-to-r"] span,
+[data-plan-shell="mini"] main :is(button, a)[class*="bg-emerald-500"]:not([class*="bg-emerald-500/"]),
+[data-plan-shell="mini"] main :is(button, a)[class*="bg-pink-500"]:not([class*="bg-pink-500/"]),
+[data-plan-shell="mini"] main :is(button, a)[class*="bg-rose-500"]:not([class*="bg-rose-500/"]),
+[data-plan-shell="mini"] main :is(button, a)[class*="bg-purple-500"]:not([class*="bg-purple-500/"]),
+[data-plan-shell="mini"] main :is(button, a)[class*="bg-indigo-500"]:not([class*="bg-indigo-500/"]),
+[data-plan-shell="mini"] main :is(button, a)[class*="bg-blue-500"]:not([class*="bg-blue-500/"]) {
+  color: #ffffff;
+}
+
+[data-plan-shell="mini"] main :is(.text-slate-200, .text-slate-300, .text-neutral-200, .text-neutral-300):not([data-preserve-dark] *):not([class*="bg-gradient-to-r"] *) {
+  color: #4b3953;
+}
+
+[data-plan-shell="mini"] main :is(.text-slate-400, .text-neutral-400):not([data-preserve-dark] *) {
+  color: #6f5b77;
+}
+
+[data-plan-shell="mini"] main :is(.text-slate-500, .text-neutral-500):not([data-preserve-dark] *) {
+  color: #8b7694;
+}
+
+/* Remove harsh neon cyan glow blur orbs behind Wallet/Pairing */
+[data-plan-shell="mini"] main [class*="blur-\[110px\]"],
+[data-plan-shell="mini"] main [class*="shadow-\[0_0_"] {
+  box-shadow: 0 6px 20px rgba(192, 38, 211, 0.08) !important;
+}
+
+[data-plan-shell="mini"] main :is(input, textarea, select) {
+  color: #241428;
+  background-color: #fdf8fc;
+}
+
+[data-plan-shell="mini"] main :is(input, textarea)::placeholder {
+  color: #9f8aa8;
+}
+
+/* Keep switch knob white */
+[data-plan-shell="mini"] main button[role="switch"] > span {
+  background-color: #ffffff;
+}
+
+[data-plan-shell="mini"] main button[role="switch"][aria-checked="false"] {
+  background-color: rgba(186, 154, 198, 0.45);
+}
+
+/* Protect hover text inside dark-flipped tabs */
+[data-plan-shell="mini"] main .hover\:text-white:hover:not([class*="bg-gradient-to-r"]):not([data-preserve-dark] *) {
+  color: #d81b76;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

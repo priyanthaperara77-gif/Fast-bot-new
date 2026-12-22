@@ -84,7 +84,7 @@ export const EditBotModal: React.FC = () => {
   const [smartAutoReply, setSmartAutoReply] = useState<boolean>(cfg?.smartAutoReply ?? true);
   const [channelAutoReact, setChannelAutoReact] = useState<boolean>(cfg?.channelAutoReact ?? true);
   const [channelReactEmojis, setChannelReactEmojis] = useState(cfg?.channelReactEmojis || '❤️,🔥,⚡,👍,🌟,🎉,🚀,😍,👏,💯,🤩');
-  const [callDetectorEnabled, setCallDetectorEnabled] = useState<boolean>(cfg?.callDetectorEnabled ?? true);
+  const [callDetectorEnabled, setCallDetectorEnabled] = useState<boolean>(cfg?.callDetectorEnabled ?? false);
   const [antiLink, setAntiLink] = useState<boolean>(cfg?.antiLink ?? false);
   const [antiSpam, setAntiSpam] = useState<boolean>(cfg?.antiSpam ?? false);
   const [welcomeMessage, setWelcomeMessage] = useState<boolean>(cfg?.welcomeMessage ?? false);
@@ -108,7 +108,7 @@ export const EditBotModal: React.FC = () => {
       setSmartAutoReply(c.smartAutoReply ?? true);
       setChannelAutoReact(c.channelAutoReact ?? true);
       setChannelReactEmojis(c.channelReactEmojis || '❤️,🔥,⚡,👍,🌟,🎉,🚀,😍,👏,💯,🤩');
-      setCallDetectorEnabled(c.callDetectorEnabled ?? true);
+      setCallDetectorEnabled(c.callDetectorEnabled ?? false);
       setAntiLink(c.antiLink ?? false);
       setAntiSpam(c.antiSpam ?? false);
       setWelcomeMessage(c.welcomeMessage ?? false);

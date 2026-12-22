@@ -385,11 +385,11 @@ export const ProDashboardView: React.FC = () => {
             onClick={() => {
               soundFX.playClick();
               updateBotConfig({
-                callDetectorEnabled: !(serverBotState?.config?.callDetectorEnabled ?? true),
+                callDetectorEnabled: !(serverBotState?.config?.callDetectorEnabled ?? false),
               });
             }}
             className={`p-3 rounded-xl border text-left cursor-pointer ${
-              serverBotState?.config?.callDetectorEnabled ?? true
+              serverBotState?.config?.callDetectorEnabled ?? false
                 ? 'border-purple-500/50 bg-purple-500/10 text-white'
                 : 'border-[#1A2A4A] bg-[#091024] text-slate-300'
             }`}
@@ -399,7 +399,7 @@ export const ProDashboardView: React.FC = () => {
               <span>Call Detector</span>
             </div>
             <div className="text-xs font-bold mt-1">
-              {serverBotState?.config?.callDetectorEnabled ?? true ? 'Detector ON' : 'Detector OFF'}
+              {serverBotState?.config?.callDetectorEnabled ?? false ? 'Detector ON' : 'Detector OFF'}
             </div>
           </button>
         </div>

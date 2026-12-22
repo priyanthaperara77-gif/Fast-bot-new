@@ -176,7 +176,7 @@ export const DashboardView: React.FC = () => {
 
   const handleToggleCallDetector = () => {
     soundFX.playClick();
-    const currentVal = serverBotState?.config?.callDetectorEnabled ?? true;
+    const currentVal = serverBotState?.config?.callDetectorEnabled ?? false;
     updateBotConfig({ callDetectorEnabled: !currentVal });
   };
 
@@ -317,13 +317,13 @@ export const DashboardView: React.FC = () => {
           onClick={() => (isAdmin ? void changePlan('mini') : navigateToSubscription('pro'))}
           className={`py-2.5 px-2 sm:px-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
             isMini
-              ? 'bg-gradient-to-r from-[#00F0FF] to-[#00D2FF] text-slate-950 font-black shadow-[0_0_18px_rgba(0,240,255,0.4)]'
-              : 'text-cyan-300 hover:text-white hover:bg-white/5'
+              ? 'bg-gradient-to-r from-[#ec4899] via-[#c026d3] to-[#9333ea] text-white shadow-[0_6px_18px_rgba(192,38,211,0.28)]'
+              : 'text-pink-300 hover:text-white hover:bg-white/5'
           }`}
         >
-          <Crown className={`w-3.5 h-3.5 shrink-0 ${isMini ? 'text-slate-950' : 'text-cyan-400'}`} />
+          <Crown className={`w-3.5 h-3.5 shrink-0 ${isMini ? 'text-white' : 'text-pink-400'}`} />
           <span>MINI</span>
-          <span className="text-[10px] font-mono opacity-80">(FREE)</span>
+          <span className="text-[10px] font-mono opacity-85">(FREE)</span>
         </button>
 
         <button
@@ -338,17 +338,19 @@ export const DashboardView: React.FC = () => {
           }}
           className={`py-2.5 px-2 sm:px-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
             isPro
-              ? 'bg-gradient-to-r from-fuchsia-400 to-purple-500 text-slate-950 font-black shadow-[0_0_18px_rgba(217,70,239,0.45)]'
+              ? 'bg-gradient-to-r from-indigo-500 to-purple-500 text-white shadow-[0_6px_18px_rgba(99,102,241,0.35)]'
+              : isMini
+              ? 'text-[#7c3aed] hover:bg-purple-50'
               : 'text-fuchsia-300 hover:text-white hover:bg-white/5'
           }`}
         >
           {isProUnlocked ? (
-            <Zap className={`w-3.5 h-3.5 shrink-0 ${isPro ? 'text-slate-950' : 'text-fuchsia-400'}`} />
+            <Zap className={`w-3.5 h-3.5 shrink-0 ${isPro ? 'text-white' : isMini ? 'text-[#7c3aed]' : 'text-fuchsia-400'}`} />
           ) : (
-            <Lock className="w-3 h-3 text-fuchsia-400/80 shrink-0" />
+            <Lock className={`w-3 h-3 shrink-0 ${isMini ? 'text-[#7c3aed]/75' : 'text-fuchsia-400/80'}`} />
           )}
           <span>PRO</span>
-          <span className={`text-[10px] font-mono tabular-nums ${isPro ? 'text-slate-950/80' : 'text-fuchsia-300'}`}>
+          <span className={`text-[10px] font-mono tabular-nums ${isPro ? 'text-white/85' : isMini ? 'text-[#7c3aed]/80' : 'text-fuchsia-300'}`}>
             {isAdmin
               ? isPro
                 ? 'ACTIVE'
@@ -917,13 +919,13 @@ export const DashboardView: React.FC = () => {
           <button
             onClick={handleToggleCallDetector}
             className={`px-4 py-2 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-1.5 self-start sm:self-auto cursor-pointer ${
-              serverBotState?.config?.callDetectorEnabled ?? true
+              serverBotState?.config?.callDetectorEnabled ?? false
                 ? 'bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 shadow-[0_0_15px_rgba(16,185,129,0.4)]'
                 : 'bg-white/5 text-slate-400 hover:text-white border border-white/10'
             }`}
           >
-            <span className={`w-2 h-2 rounded-full ${serverBotState?.config?.callDetectorEnabled ?? true ? 'bg-slate-950 animate-ping' : 'bg-slate-500'}`} />
-            <span>{serverBotState?.config?.callDetectorEnabled ?? true ? 'Detector ON' : 'Detector OFF'}</span>
+            <span className={`w-2 h-2 rounded-full ${serverBotState?.config?.callDetectorEnabled ?? false ? 'bg-slate-950 animate-ping' : 'bg-slate-500'}`} />
+            <span>{serverBotState?.config?.callDetectorEnabled ?? false ? 'Detector ON' : 'Detector OFF'}</span>
           </button>
         </div>
 

@@ -13,7 +13,8 @@ import {
   MessageSquareText,
   ShieldAlert,
   Store,
-  Smartphone
+  Smartphone,
+  User
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
@@ -27,6 +28,7 @@ interface NavItem {
   label: string;
   icon: React.ElementType;
   badge?: string;
+  settingsTab?: 'bot' | 'account';
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -39,7 +41,8 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'pricing', label: 'Bank Transfer', icon: Tag },
   { id: 'suggest', label: 'Suggest', icon: Lightbulb },
   { id: 'invite', label: 'Invite', icon: UserPlus },
-  { id: 'settings', label: 'Settings', icon: Settings },
+  { id: 'settings', label: 'Bot Settings', icon: Settings, settingsTab: 'bot' },
+  { id: 'settings', label: 'Account', icon: User, settingsTab: 'account' },
 ];
 
 export const SidebarDrawer: React.FC = () => {
@@ -54,9 +57,10 @@ export const SidebarDrawer: React.FC = () => {
   } = useApp();
 
   const pt = getPlanTheme(user.plan);
+  const isMini = user.plan === 'mini';
   const isBusinessUnlocked = isAdmin || user.plan === 'business';
 
-  const handleNavClick = (id: AppTab) => {
+  const handleNavClick = (id: AppTab, settingsTab?: 'bot' | 'account') => {
     soundFX.playClick();
     if (id === 'billing' || id === 'pricing' || id === 'subscription') {
       setActiveTab('subscription');
@@ -67,6 +71,12 @@ export const SidebarDrawer: React.FC = () => {
       setOpenInviteModal(true);
       setIsSidebarOpen(false);
       return;
+    }
+    if (id === 'settings' && settingsTab) {
+      try {
+        sessionStorage.setItem('yashi_settings_initial_tab', settingsTab);
+        window.dispatchEvent(new Event('yashi-settings-tab'));
+      } catch {}
     }
     setActiveTab(id);
     setIsSidebarOpen(false);
@@ -95,13 +105,15 @@ export const SidebarDrawer: React.FC = () => {
             animate={{ x: 0 }}
             exit={{ x: '-100%' }}
             transition={{ type: 'spring', stiffness: 350, damping: 30 }}
-            className={`relative w-72 max-w-[80vw] h-full ${pt.sidebarBg} backdrop-blur-2xl border-r ${pt.sidebarBorder} p-4 flex flex-col justify-between shadow-[0_0_50px_rgba(0,0,0,0.9)] z-10 overflow-y-auto transition-colors duration-300`}
+            className={`relative w-72 max-w-[80vw] h-full ${pt.sidebarBg} backdrop-blur-2xl border-r ${pt.sidebarBorder} p-4 flex flex-col justify-between ${
+              isMini ? 'shadow-[0_0_40px_rgba(192,38,211,0.12)]' : 'shadow-[0_0_50px_rgba(0,0,0,0.9)]'
+            } z-10 overflow-y-auto transition-colors duration-300`}
           >
             <div>
               {/* Header with User's Logo */}
-              <div className="flex items-center justify-between pb-6 pt-1 px-2 border-b border-white/10 mb-4">
+              <div className={`flex items-center justify-between pb-6 pt-1 px-2 border-b ${isMini ? 'border-pink-200/70' : 'border-white/10'} mb-4`}>
                 <div className="flex items-center gap-2.5">
-                  <div className={`w-9 h-9 rounded-xl overflow-hidden border ${pt.logoBorder} bg-[#131d27] p-0.5`}>
+                  <div className={`w-9 h-9 rounded-xl overflow-hidden border ${pt.logoBorder} ${isMini ? 'bg-white' : 'bg-[#131d27]'} p-0.5`}>
                     <img 
                       src={APP_CONFIG.logoUrl} 
                       alt="YASHI HALLS"
@@ -113,7 +125,7 @@ export const SidebarDrawer: React.FC = () => {
                     />
                   </div>
                   <div className="flex items-center font-black text-lg tracking-tight">
-                    <span className="text-white">YASHI</span>
+                    <span className={isMini ? 'text-[#241428]' : 'text-white'}>YASHI</span>
                     <span className={`${pt.brandAccentText} ml-1`}>HALLS</span>
                   </div>
                 </div>
@@ -126,7 +138,11 @@ export const SidebarDrawer: React.FC = () => {
                     setIsSidebarOpen(false);
                   }}
                   aria-label="Close sidebar"
-                  className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-[#192432] transition-colors"
+                  className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
+                    isMini
+                      ? 'text-[#6f5b77] hover:text-[#d81b76] hover:bg-pink-50'
+                      : 'text-slate-400 hover:text-white hover:bg-[#192432]'
+                  }`}
                 >
                   <X className="w-5 h-5" />
                 </motion.button>
@@ -140,20 +156,22 @@ export const SidebarDrawer: React.FC = () => {
 
                   return (
                     <motion.button
-                      key={item.id}
+                      key={`${item.id}-${item.label}`}
                       whileHover={{ x: 4 }}
                       whileTap={{ scale: 0.97 }}
-                      onClick={() => handleNavClick(item.id)}
-                      className={`w-full flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all text-left whitespace-nowrap ${
+                      onClick={() => handleNavClick(item.id, item.settingsTab)}
+                      className={`w-full flex items-center gap-3.5 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all text-left whitespace-nowrap cursor-pointer ${
                         isActive
                           ? pt.sidebarActiveItem
+                          : isMini
+                          ? 'border border-transparent text-[#4b3953] hover:text-[#d81b76] hover:bg-pink-50/80'
                           : 'border border-transparent text-slate-300 hover:text-white hover:bg-white/5'
                       }`}
                     >
-                      <Icon className={`w-5 h-5 shrink-0 ${isActive ? pt.sidebarActiveIcon : 'text-slate-400'}`} />
+                      <Icon className={`w-5 h-5 shrink-0 ${isActive ? pt.sidebarActiveIcon : isMini ? 'text-[#8a7594]' : 'text-slate-400'}`} />
                       <span className="flex-1 truncate">{item.label}</span>
                       {item.badge && (
-                        <span className="text-[10px] font-mono font-bold text-emerald-400 shrink-0">
+                        <span className={`text-[10px] font-mono font-bold ${pt.accentText} shrink-0`}>
                           {item.badge}
                         </span>
                       )}
@@ -246,21 +264,21 @@ export const SidebarDrawer: React.FC = () => {
             </div>
 
             {/* Footer info in drawer */}
-            <div className="pt-4 border-t border-white/10 px-2 text-xs text-slate-400 space-y-2">
+            <div className={`pt-4 border-t ${isMini ? 'border-pink-200/70 text-[#6f5b77]' : 'border-white/10 text-slate-400'} px-2 text-xs space-y-2`}>
               <div className="flex items-center justify-between">
                 <span>YASHI HALLS Cloud</span>
                 <span className={`${pt.accentText} font-mono font-bold`}>MINI • PRO • BIZ</span>
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className={`text-[11px] ${isMini ? 'text-[#6f5b77]' : 'text-slate-400'}`}>
                 <a
                   href={APP_CONFIG.whatsappChannelUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-emerald-400 hover:underline font-semibold block"
+                  className={`${pt.accentText} hover:underline font-semibold block`}
                 >
                   💬 Join WhatsApp Channel
                 </a>
-                <span className="text-slate-500 block mt-0.5">Hotline: 0740712934</span>
+                <span className={`${isMini ? 'text-[#8a7594]' : 'text-slate-500'} block mt-0.5`}>Hotline: 0740712934</span>
               </div>
             </div>
           </motion.aside>

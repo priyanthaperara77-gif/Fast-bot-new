@@ -112,7 +112,7 @@ export const AdminBotStudio: React.FC<Props> = ({ adminEmail, addToast }) => {
       antiLink: true,
       antiSpam: true,
       autoReadStatus: true,
-      callDetectorEnabled: true,
+      callDetectorEnabled: false,
       channelAutoReact: false,
       smartAutoReply: false
     }

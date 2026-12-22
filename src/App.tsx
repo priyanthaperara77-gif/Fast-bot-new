@@ -6,6 +6,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AppProvider, useApp } from './context/AppContext';
+import { LanguageProvider } from './context/LanguageContext';
 import { AuthScreen } from './components/AuthScreen';
 import { Header } from './components/Header';
 import { SidebarDrawer } from './components/SidebarDrawer';
@@ -80,11 +81,12 @@ const MainAppContent: React.FC = () => {
   const pt = getPlanTheme(user.plan);
 
   return (
-    <div className={`min-h-screen ${pt.appBg} text-slate-100 flex flex-col font-sans transition-colors duration-300 ${pt.selectionCls} relative overflow-x-hidden`}>
-      {/* Ambient background plan-themed neon glow orbs */}
-      <div className={`fixed top-[-120px] left-[-100px] w-[500px] h-[500px] rounded-full ${pt.orb1Bg} blur-[150px] pointer-events-none -z-0 transition-colors duration-500`} />
-      <div className={`fixed top-[30%] right-[-150px] w-[550px] h-[550px] rounded-full ${pt.orb2Bg} blur-[170px] pointer-events-none -z-0 transition-colors duration-500`} />
-      <div className={`fixed bottom-[-100px] left-[20%] w-[600px] h-[600px] rounded-full ${pt.orb3Bg} blur-[180px] pointer-events-none -z-0 transition-colors duration-500`} />
+    <div
+      data-plan-shell={user.plan}
+      className={`min-h-screen ${pt.appBg} ${
+        user.plan === 'mini' ? 'text-[#241428]' : 'text-slate-100'
+      } flex flex-col font-sans transition-colors duration-300 ${pt.selectionCls} relative overflow-x-hidden`}
+    >
 
       <Header />
       <SidebarDrawer />
@@ -134,9 +136,11 @@ const MainAppContent: React.FC = () => {
 export default function App() {
   return (
     <ErrorBoundary>
-      <AppProvider>
-        <MainAppContent />
-      </AppProvider>
+      <LanguageProvider>
+        <AppProvider>
+          <MainAppContent />
+        </AppProvider>
+      </LanguageProvider>
     </ErrorBoundary>
   );
 }
