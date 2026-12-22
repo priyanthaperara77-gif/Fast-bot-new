@@ -181,7 +181,7 @@ export const SettingsView: React.FC = () => {
 
   // Voice & display state
   const [voiceAutoReplyEnabled, setVoiceAutoReplyEnabled] = useState(true);
-  const [menuStyle, setMenuStyle] = useState<'ui' | 'button' | 'text'>('ui');
+  const [menuStyle, setMenuStyle] = useState<'ui' | 'button' | 'text'>('button');
   const [downloadTextEnabled, setDownloadTextEnabled] = useState(true);
   const [isSavingBotDisplay, setIsSavingBotDisplay] = useState(false);
 
@@ -998,8 +998,8 @@ export const SettingsView: React.FC = () => {
                     </div>
                     <div className={`grid grid-cols-3 gap-2 p-1 rounded-xl ${pt.inputBg} border border-white/10`}>
                       {([
+                        { id: 'button', label: 'Buttons (Default)', Icon: MousePointerClick },
                         { id: 'ui', label: 'UI Cards', Icon: Layers },
-                        { id: 'button', label: 'Buttons', Icon: MousePointerClick },
                         { id: 'text', label: 'Clean Text', Icon: FileText },
                       ] as const).map(({ id, label, Icon }) => {
                         const active = menuStyle === id;

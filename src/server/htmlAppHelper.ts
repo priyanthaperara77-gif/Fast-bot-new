@@ -21,6 +21,7 @@ import * as Casileys from '@kaels/casileys';
 import { proto, generateWAMessageFromContent } from '@kaels/casileys';
 const AIRich = (Casileys as any).AIRich;
 import { EMBEDDED_BRAND_LOGO_BASE64, EMBEDDED_HEADER_BG_BASE64 } from './embeddedLogo';
+import { MENU_CATEGORIES_11, buildCategoryCardItems } from './menuCatalog';
 
 export interface CommandCardItem {
   name: string;
@@ -2456,113 +2457,20 @@ export function generateMasterInteractiveMenuHtml(data: {
   const headerBgSrc = (data.headerBgUrl && !data.headerBgUrl.includes('ibb.co')) ? data.headerBgUrl : EMBEDDED_HEADER_BG_BASE64;
   const initTab = (data.initialTab || 'hub').toLowerCase();
 
-  const categoriesData: Record<string, { name: string; icon: string; shortLabel: string; desc: string; cards: CommandCardItem[] }> = {
-    sl: {
-      name: '🇱🇰 Sri Lanka Services',
-      icon: '🇱🇰',
-      shortLabel: 'SL Services',
-      desc: 'Ada Derana, Trains, Fuel Rates, CEB & Buses',
-      cards: SL_SERVICES_CATALOG
-    },
-    stickers: {
-      name: '🎨 Sticker & Media Studio',
-      icon: '🎨',
-      shortLabel: 'Stickers',
-      desc: 'Sticker Maker, Stealer, Emojimix & HD Enhancer',
-      cards: STICKER_CATALOG
-    },
-    downloads: {
-      name: '📥 Downloads',
-      icon: '📥',
-      shortLabel: 'Downloads',
-      desc: 'Music, Videos & Social Media HD Downloaders',
-      cards: DOWNLOADS_CATALOG
-    },
-    ai: {
-      name: '🤖 AI Tools',
-      icon: '🤖',
-      shortLabel: 'AI Tools',
-      desc: 'Gemini AI Chat, Voice Understanding & Code',
-      cards: AI_CATALOG
-    },
-    movies: {
-      name: '🎬 Movies & Subtitles',
-      icon: '🎬',
-      shortLabel: 'Movies',
-      desc: 'Direct Film Download & Sinhala Subtitles',
-      cards: MOVIES_CATALOG
-    },
-    music: {
-      name: '🎵 Music & Audio',
-      icon: '🎵',
-      shortLabel: 'Music & Audio',
-      desc: 'Ultra HQ 320kbps MP3, Spotify & Lyrics',
-      cards: MUSIC_CATALOG
-    },
-    audiofx: {
-      name: '🎧 Audio FX & DJ Tools',
-      icon: '🎧',
-      shortLabel: 'Audio FX',
-      desc: 'Slowed + Reverb, Nightcore, Bass & Vocal Remover',
-      cards: AUDIO_FX_CATALOG
-    },
-    group: {
-      name: '👥 Group Admin & Security',
-      icon: '👥',
-      shortLabel: 'Group Admin',
-      desc: 'Tagall, Anti-delete, Anti-viewonce, Welcome & Chatbot',
-      cards: GROUPS_CATALOG
-    },
-    games: {
-      name: '🎮 Games & Entertainment',
-      icon: '🎮',
-      shortLabel: 'Games & Fun',
-      desc: 'Tic-Tac-Toe, Trivia Quiz, Slot Machine & Jokes',
-      cards: GAMES_CATALOG
-    },
-    astro: {
-      name: '🔮 Astrology & Party Fun',
-      icon: '🔮',
-      shortLabel: 'Astro & Fun',
-      desc: 'Daily Lagna Palapala, Love Compatibility & Akinator',
-      cards: ASTROLOGY_FUN_CATALOG
-    },
-    tech: {
-      name: '⚡ Tech & Crypto Suite',
-      icon: '⚡',
-      shortLabel: 'Tech & Crypto',
-      desc: 'Temp Email, URL Shortener, Web Screenshot & Binance',
-      cards: TECH_WEB_CATALOG
-    },
-    utilities: {
-      name: '🧮 Utilities',
-      icon: '🧮',
-      shortLabel: 'Utilities',
-      desc: 'Scientific Calculators, Forex & Converters',
-      cards: UTILITIES_CATALOG
-    },
-    text: {
-      name: '🛠️ Text Tools',
-      icon: '🛠️',
-      shortLabel: 'Text Tools',
-      desc: 'Text Manipulation, Ciphers & Fonts',
-      cards: TEXT_TOOLS_CATALOG.slice(0, 24)
-    },
-    search: {
-      name: '🔎 Search & Info',
-      icon: '🔎',
-      shortLabel: 'Search & Info',
-      desc: 'Dictionary, Urban, IP Info & Gold Rates',
-      cards: SEARCH_CATALOG
-    },
-    system: {
-      name: '⚙️ System',
-      icon: '⚙️',
-      shortLabel: 'System Info',
-      desc: 'Speed Benchmark, Telemetry & Controls',
-      cards: SYSTEM_CATALOG
-    }
-  };
+  const categoriesData: Record<string, { name: string; icon: string; shortLabel: string; desc: string; cards: CommandCardItem[] }> = {};
+  for (const cat of MENU_CATEGORIES_11) {
+    categoriesData[cat.key] = {
+      name: `${cat.emoji} ${cat.id}. ${cat.title}`,
+      icon: cat.emoji,
+      shortLabel: cat.shortLabel,
+      desc: cat.summary,
+      cards: buildCategoryCardItems(cat, p).map((c) => ({
+        name: c.name,
+        desc: c.desc,
+        capsule: c.capsule,
+      })),
+    };
+  }
 
   const categoriesJson = JSON.stringify(categoriesData).replace(/</g, '\\u003c');
 
@@ -3166,7 +3074,7 @@ export function generateMasterInteractiveMenuHtml(data: {
   <div id="categoryHubView" class="hub-container">
     <div class="hub-header">
       <div class="hub-title">Command Directory</div>
-      <div class="hub-subtitle">15 Categories</div>
+      <div class="hub-subtitle">11 Categories</div>
     </div>
     <div class="hub-grid" id="hubGrid"></div>
 
