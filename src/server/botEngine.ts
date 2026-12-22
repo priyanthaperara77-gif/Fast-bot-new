@@ -3149,7 +3149,7 @@ _(Your WhatsApp Bot is now connected & live 24/7!)_
       const classicTs = this.classicMenuContext.get(jid);
       const isRecentClassicMenu = Boolean(classicTs && Date.now() - classicTs < 15 * 60 * 1000);
       if (
-        ["menu", "commands", "wasimenu", "textmenu", "classicmenu", "listmenu", "uimenu", "buttonmenu", "btnmenu", "button", "btn", "buttons", "start", "help", "ping", "speed", "alive", "info", "botinfo", "runtime", "uptime", "owner", "settings", "song", "ytmp3", "video", "ytmp4", "yt", "ytv", "yts", "tiktok", "tt", "fb", "facebook", "ig", "instagram", "twitter", "tw", "twter", "status", "download", "logo", "main", "media", "movie", "ai", "music", "movies", "games", "group", "admin", "tools", "utility", "premium", "sticker", "psticker", "soundsticker", "jid", "cjid", "toqr", "tod", "fancy", "boom", "fullpp", "tourl", "tomp3", "vv", "vo", "viewonce", "antiviewonce", "antidelete", "antiedit", "antibadword", "antispam", "antifake", "anticall", "autotyping", "autorecord", "alwaysonline", "ghost", "ghostmode", "autoreadmsg", "save", "statussave", "statusreact", "naruto", "dragonball", "onepiece", "3dcomic", "marvel", "deadpool", "blackpink", "harrypotter", "glitch", "rainbow", "glass", "frostedglass", "neonglass", "silver", "diamond", "water", "smoke", "ice", "crystal", "modern", "christmas", "halloween", "graffiti", "sand", "sky", "space"].includes(firstWord) ||
+        ["menu", "commands", "wasimenu", "textmenu", "classicmenu", "listmenu", "uimenu", "buttonmenu", "btnmenu", "button", "btn", "buttons", "start", "help", "ping", "speed", "alive", "info", "botinfo", "runtime", "uptime", "owner", "settings", "song", "ytmp3", "video", "ytmp4", "yt", "ytv", "yts", "tiktok", "tt", "fb", "facebook", "ig", "instagram", "twitter", "tw", "twter", "status", "download", "logo", "main", "media", "movie", "ai", "saygirl", "voicegirl", "girlvoice", "sayboy", "voiceboy", "boyvoice", "tts", "say", "voicegen", "music", "movies", "games", "group", "admin", "tools", "utility", "premium", "sticker", "psticker", "soundsticker", "jid", "cjid", "toqr", "tod", "fancy", "boom", "fullpp", "tourl", "tomp3", "vv", "vo", "viewonce", "antiviewonce", "antidelete", "antiedit", "antibadword", "antispam", "antifake", "anticall", "autotyping", "autorecord", "alwaysonline", "ghost", "ghostmode", "autoreadmsg", "save", "statussave", "statusreact", "naruto", "dragonball", "onepiece", "3dcomic", "marvel", "deadpool", "blackpink", "harrypotter", "glitch", "rainbow", "glass", "frostedglass", "neonglass", "silver", "diamond", "water", "smoke", "ice", "crystal", "modern", "christmas", "halloween", "graffiti", "sand", "sky", "space"].includes(firstWord) ||
         ((firstWord === "s" || firstWord === "ss" || firstWord === "ssticker") && hasAttachedOrQuotedMedia)
       ) {
         text = `${prefix}${text}`;
@@ -10194,7 +10194,8 @@ async cmdVoiceGen(jid: string, msg: any, args: string, forcedGender?: "girl" | "
 
   if (!forcedGender && textToSpeak) {
     const firstSpace = textToSpeak.search(/\s+/);
-    const firstWord = (firstSpace === -1 ? textToSpeak : textToSpeak.slice(0, firstSpace)).toLowerCase();
+    const rawFirst = firstSpace === -1 ? textToSpeak : textToSpeak.slice(0, firstSpace);
+    const firstWord = rawFirst.toLowerCase().replace(/[^a-z]/g, "");
     const restText = firstSpace === -1 ? "" : textToSpeak.slice(firstSpace).trim();
     if (["boy", "male", "man", "b"].includes(firstWord)) {
       gender = "boy";
@@ -10217,7 +10218,16 @@ async cmdVoiceGen(jid: string, msg: any, args: string, forcedGender?: "girl" | "
   }
 
   if (!textToSpeak) {
-    const quotedMsg = msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    const unwrapped =
+      msg.message?.ephemeralMessage?.message ||
+      msg.message?.viewOnceMessage?.message ||
+      msg.message?.viewOnceMessageV2?.message ||
+      msg.message;
+    const quotedMsg =
+      unwrapped?.extendedTextMessage?.contextInfo?.quotedMessage ||
+      unwrapped?.imageMessage?.contextInfo?.quotedMessage ||
+      unwrapped?.videoMessage?.contextInfo?.quotedMessage ||
+      msg.message?.extendedTextMessage?.contextInfo?.quotedMessage;
     if (quotedMsg) {
       textToSpeak = extractTextFromWaMessage(quotedMsg).trim();
     }
